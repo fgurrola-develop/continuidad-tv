@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acceso al sistema · Continuidad TV</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.5">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <div class="login-brand"><div class="brand-mark">CT</div><div><strong>CONTINUIDAD TV</strong><span>ACCESO DE PERSONAL</span></div></div>
+    <div class="eyebrow">INICIO DE SESIÓN</div>
+    <h1>Bienvenido</h1>
+    <p class="login-subtitle">Ingresa con tu cuenta personal. El sistema abrirá automáticamente el módulo correspondiente a tu rol: administración u operación.</p>
+    {% if error %}<div class="login-error" role="alert">{{ error }}</div>{% endif %}
+    <form method="post" class="login-form">
+      <label>Usuario<input name="username" autocomplete="username" required autofocus></label>
+      <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary-button" type="submit">Iniciar sesión</button>
+    </form>
+  </main>
+</body>
+</html>
