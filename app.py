@@ -1,0 +1,1188 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+import sqlite3
+from contextlib import contextmanager
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+from flask import Flask, jsonify, make_response, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = Path(os.environ.get("CONTINUIDAD_DB", BASE_DIR / "data" / "continuidad.db"))
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=os.environ.get("CONTINUIDAD_SECRET_KEY", "CAMBIA-ESTA-CLAVE-SECRETA-POR-UNA-LARGA-Y-ALEATORIA"),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=60 * 60 * 10,
+    JSON_SORT_KEYS=False,
+)
+ADMIN_USER = os.environ.get("CONTINUIDAD_ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("CONTINUIDAD_ADMIN_PASSWORD", "CAMBIA-ESTA-CONTRASENA")
+
+
+def connect_db() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 15000")
+    return conn
+
+
+@contextmanager
+def db_session():
+    conn = connect_db()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    with db_session() as db:
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS programs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                air_date TEXT NOT NULL,
+                title TEXT NOT NULL,
+                scheduled_start TEXT NOT NULL,
+                scheduled_end TEXT NOT NULL,
+                actual_start TEXT,
+                actual_end TEXT,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS breaks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                program_id INTEGER NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                scheduled_time TEXT NOT NULL,
+                actual_start TEXT,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS spots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                break_id INTEGER NOT NULL REFERENCES breaks(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                client TEXT NOT NULL DEFAULT '',
+                duration_sec INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT 'default'
+            );
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                display_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('admin', 'operator')),
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_login_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS event_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                target_id INTEGER NOT NULL,
+                occurred_at TEXT NOT NULL,
+                operator TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+            );
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                occurred_at TEXT NOT NULL,
+                actor_user_id INTEGER,
+                actor_username TEXT NOT NULL,
+                actor_display_name TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                action TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                entity_id INTEGER,
+                entity_label TEXT NOT NULL DEFAULT '',
+                before_json TEXT,
+                after_json TEXT,
+                ip_address TEXT NOT NULL DEFAULT '',
+                user_agent TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS program_catalog (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS spot_catalog (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                client TEXT NOT NULL DEFAULT '',
+                duration_sec INTEGER NOT NULL DEFAULT 0,
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_programs_date ON programs(air_date, sort_order);
+            CREATE INDEX IF NOT EXISTS idx_breaks_program ON breaks(program_id, sort_order);
+            CREATE INDEX IF NOT EXISTS idx_spots_break ON spots(break_id, sort_order);
+            CREATE INDEX IF NOT EXISTS idx_event_log_time ON event_log(occurred_at);
+            CREATE INDEX IF NOT EXISTS idx_audit_log_time ON audit_log(occurred_at DESC, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_audit_log_actor ON audit_log(actor_user_id, occurred_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_audit_log_entity ON audit_log(entity_type, entity_id);
+            CREATE TRIGGER IF NOT EXISTS audit_log_no_update
+                BEFORE UPDATE ON audit_log
+                BEGIN SELECT RAISE(ABORT, 'audit_log es de solo anexado'); END;
+            CREATE TRIGGER IF NOT EXISTS audit_log_no_delete
+                BEFORE DELETE ON audit_log
+                BEGIN SELECT RAISE(ABORT, 'audit_log es de solo anexado'); END;
+            CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, active);
+            CREATE INDEX IF NOT EXISTS idx_program_catalog_active ON program_catalog(active, title);
+            CREATE INDEX IF NOT EXISTS idx_spot_catalog_active ON spot_catalog(active, name);
+            """
+        )
+        # Safe, additive migrations for databases created by earlier versions.
+        event_columns = {row[1] for row in db.execute("PRAGMA table_info(event_log)").fetchall()}
+        if "user_id" not in event_columns:
+            db.execute("ALTER TABLE event_log ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
+        program_columns = {row[1] for row in db.execute("PRAGMA table_info(programs)").fetchall()}
+        if "catalog_id" not in program_columns:
+            db.execute("ALTER TABLE programs ADD COLUMN catalog_id INTEGER REFERENCES program_catalog(id) ON DELETE SET NULL")
+        spot_columns = {row[1] for row in db.execute("PRAGMA table_info(spots)").fetchall()}
+        if "catalog_id" not in spot_columns:
+            db.execute("ALTER TABLE spots ADD COLUMN catalog_id INTEGER REFERENCES spot_catalog(id) ON DELETE SET NULL")
+        if "color" not in spot_columns:
+            db.execute("ALTER TABLE spots ADD COLUMN color TEXT NOT NULL DEFAULT 'default'")
+        # Import any records already used by earlier versions into the reusable catalogs.
+        existing_programs = db.execute("SELECT DISTINCT title FROM programs WHERE TRIM(title) <> ''").fetchall()
+        for row in existing_programs:
+            db.execute(
+                "INSERT OR IGNORE INTO program_catalog (title, active, created_at) VALUES (?, 1, ?)",
+                (row["title"], timestamp_now()),
+            )
+        db.execute(
+            "UPDATE programs SET catalog_id = (SELECT id FROM program_catalog pc WHERE pc.title = programs.title COLLATE NOCASE LIMIT 1) WHERE catalog_id IS NULL"
+        )
+        existing_spots = db.execute(
+            "SELECT DISTINCT name, client, duration_sec FROM spots WHERE TRIM(name) <> ''"
+        ).fetchall()
+        for row in existing_spots:
+            found = db.execute(
+                "SELECT id FROM spot_catalog WHERE name = ? COLLATE NOCASE AND client = ? AND duration_sec = ? ORDER BY id LIMIT 1",
+                (row["name"], row["client"], row["duration_sec"]),
+            ).fetchone()
+            if not found:
+                db.execute(
+                    "INSERT INTO spot_catalog (name, client, duration_sec, active, created_at) VALUES (?, ?, ?, 1, ?)",
+                    (row["name"], row["client"], row["duration_sec"], timestamp_now()),
+                )
+        db.execute(
+            "UPDATE spots SET catalog_id = (SELECT id FROM spot_catalog sc WHERE sc.name = spots.name COLLATE NOCASE AND sc.client = spots.client AND sc.duration_sec = spots.duration_sec ORDER BY sc.id LIMIT 1) WHERE catalog_id IS NULL"
+        )
+        # Create the first administrator only once, using the bootstrap credentials
+        # configured in the environment / run_windows.bat. Passwords are hashed.
+        active_admins = db.execute(
+            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1"
+        ).fetchone()[0]
+        if active_admins == 0:
+            bootstrap_username = clean_text(ADMIN_USER, "usuario inicial", 32)
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", bootstrap_username):
+                raise RuntimeError("El usuario inicial debe tener entre 3 y 32 caracteres: letras, números, punto, guion o guion bajo.")
+            bootstrap_password = str(ADMIN_PASSWORD or "")
+            if len(bootstrap_password) < 10:
+                raise RuntimeError("La contraseña inicial del administrador debe tener al menos 10 caracteres.")
+            existing_bootstrap = db.execute(
+                "SELECT id, role FROM users WHERE username = ? COLLATE NOCASE", (bootstrap_username,)
+            ).fetchone()
+            now = timestamp_now()
+            if existing_bootstrap and existing_bootstrap["role"] != "admin":
+                raise RuntimeError("El usuario inicial ya existe con rol de operador. Cambia CONTINUIDAD_ADMIN_USER en la configuración.")
+            if existing_bootstrap:
+                db.execute(
+                    "UPDATE users SET display_name = 'Administrador', password_hash = ?, role = 'admin', active = 1, updated_at = ? WHERE id = ?",
+                    (generate_password_hash(bootstrap_password), now, existing_bootstrap["id"]),
+                )
+                bootstrap_id = existing_bootstrap["id"]
+                bootstrap_action = "bootstrap_reset"
+            else:
+                cur = db.execute(
+                    "INSERT INTO users (username, display_name, password_hash, role, active, created_at, updated_at) VALUES (?, ?, ?, 'admin', 1, ?, ?)",
+                    (bootstrap_username, "Administrador", generate_password_hash(bootstrap_password), now, now),
+                )
+                bootstrap_id = cur.lastrowid
+                bootstrap_action = "bootstrap_create"
+            db.execute(
+                """INSERT INTO audit_log (
+                    occurred_at, actor_user_id, actor_username, actor_display_name, actor_role,
+                    action, entity_type, entity_id, entity_label, before_json, after_json,
+                    ip_address, user_agent
+                ) VALUES (?, NULL, 'sistema', 'Instalación inicial', 'system', ?, 'user', ?, ?, NULL, ?, '', 'bootstrap')""",
+                (now, bootstrap_action, bootstrap_id, bootstrap_username,
+                 json.dumps({"username": bootstrap_username, "display_name": "Administrador", "role": "admin", "active": True, "password_set": True}, ensure_ascii=False)),
+            )
+
+
+def timestamp_now() -> str:
+    # Configure the server's timezone and synchronize its clock before real operation.
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def valid_date(value: str | None) -> str:
+    value = value or date.today().isoformat()
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError as exc:
+        raise ValueError("La fecha debe tener formato AAAA-MM-DD.") from exc
+
+
+def valid_time(value: str, label: str = "hora") -> str:
+    try:
+        return datetime.strptime(value, "%H:%M").strftime("%H:%M")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"La {label} debe tener formato HH:MM.") from exc
+
+
+def find_program_overlap(db: sqlite3.Connection, air_date: str, start: str, end: str, exclude_id: int | None = None):
+    """Busca programas del mismo día cuyos intervalos se crucen. Los límites contiguos sí se permiten."""
+    if start >= end:
+        raise ValueError("La hora de término debe ser posterior a la hora de inicio. No se permiten programas que crucen la medianoche.")
+    sql = (
+        "SELECT id, title, scheduled_start, scheduled_end FROM programs "
+        "WHERE air_date = ? AND scheduled_start < ? AND scheduled_end > ?"
+    )
+    params: list[Any] = [air_date, end, start]
+    if exclude_id is not None:
+        sql += " AND id <> ?"
+        params.append(exclude_id)
+    sql += " ORDER BY scheduled_start LIMIT 1"
+    return db.execute(sql, params).fetchone()
+
+
+def clean_text(value: Any, label: str, max_len: int = 160, allow_empty: bool = False) -> str:
+    result = str(value or "").strip()
+    if not result and not allow_empty:
+        raise ValueError(f"El campo {label} es obligatorio.")
+    if len(result) > max_len:
+        raise ValueError(f"El campo {label} no puede superar {max_len} caracteres.")
+    return result
+
+
+def api_error(message: str, status: int = 400):
+    return jsonify({"ok": False, "error": message}), status
+
+
+def session_user():
+    """Return the active database account associated with this browser session."""
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    conn = connect_db()
+    try:
+        row = conn.execute(
+            "SELECT id, username, display_name, role, active FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row or not row["active"]:
+        session.clear()
+        return None
+    if session.get("role") != row["role"]:
+        session.clear()
+        return None
+    return dict(row)
+
+
+def audit_action(
+    db: sqlite3.Connection,
+    action: str,
+    entity_type: str,
+    entity_id: int | None = None,
+    entity_label: str = "",
+    before: dict | None = None,
+    after: dict | None = None,
+    actor: dict | None = None,
+) -> None:
+    """Write an immutable audit snapshot in the same transaction as the change.
+
+    Passwords and password hashes must never be included in before/after snapshots.
+    Actor identity is copied into the row so the history remains readable if an
+    account is later renamed or deactivated.
+    """
+    if actor is None:
+        # Use the authenticated session snapshot instead of opening another SQLite
+        # connection while the current write transaction is in progress.
+        actor = {
+            "id": session.get("user_id"),
+            "username": session.get("username", "sistema"),
+            "display_name": session.get("display_name", "Sistema"),
+            "role": session.get("role", "system"),
+        }
+    actor_user_id = actor.get("id")
+    actor_username = actor.get("username", "sistema")
+    actor_name = actor.get("display_name", "Sistema")
+    actor_role = actor.get("role", "system")
+
+    before_json = json.dumps(before, ensure_ascii=False, sort_keys=True) if before is not None else None
+    after_json = json.dumps(after, ensure_ascii=False, sort_keys=True) if after is not None else None
+    db.execute(
+        """INSERT INTO audit_log (
+            occurred_at, actor_user_id, actor_username, actor_display_name,
+            actor_role, action, entity_type, entity_id, entity_label,
+            before_json, after_json, ip_address, user_agent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            timestamp_now(), actor_user_id, actor_username, actor_name, actor_role,
+            action, entity_type, entity_id, entity_label,
+            before_json, after_json,
+            (request.remote_addr or "")[:64] if request else "",
+            (request.headers.get("User-Agent", "") or "")[:300] if request else "",
+        ),
+    )
+
+
+def row_snapshot(row: sqlite3.Row | None, fields: tuple[str, ...]) -> dict | None:
+    if row is None:
+        return None
+    return {field: row[field] for field in fields if field in row.keys()}
+
+
+def has_role(role: str) -> bool:
+    user = session_user()
+    return bool(user and user["role"] == role)
+
+
+def require_api_role(role: str):
+    if not has_role(role):
+        return api_error("No tienes permiso para realizar esta operación.", 403)
+    return None
+
+
+def login_redirect():
+    user = session_user()
+    if not user:
+        return redirect(url_for("login"))
+    if user["role"] == "admin":
+        return redirect(url_for("admin_view"))
+    return redirect(url_for("operator_view"))
+
+
+@app.get("/")
+def index():
+    return login_redirect()
+
+
+@app.get("/operador")
+def operator_view():
+    user = session_user()
+    if not user:
+        return redirect(url_for("login"))
+    if user["role"] != "operator":
+        return redirect(url_for("admin_view"))
+    return render_template("index.html", view="operator", current_user=user)
+
+
+@app.route("/login", methods=["GET", "POST"])
+@app.route("/admin/login", methods=["GET", "POST"])
+def login():
+    existing_user = session_user()
+    if existing_user:
+        return login_redirect()
+
+    error = None
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        conn = connect_db()
+        try:
+            row = conn.execute(
+                "SELECT id, username, display_name, password_hash, role, active FROM users WHERE username = ? COLLATE NOCASE",
+                (username,),
+            ).fetchone()
+        finally:
+            conn.close()
+
+        password_ok = bool(row and row["active"] and check_password_hash(row["password_hash"], password))
+        if password_ok:
+            now = timestamp_now()
+            session.clear()
+            session["user_id"] = row["id"]
+            session["username"] = row["username"]
+            session["display_name"] = row["display_name"]
+            session["role"] = row["role"]
+            session.permanent = True
+            actor = {
+                "id": row["id"], "username": row["username"],
+                "display_name": row["display_name"], "role": row["role"]
+            }
+            with db_session() as db:
+                db.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now, row["id"]))
+                audit_action(db, "login", "session", row["id"], row["username"], after={"role": row["role"]}, actor=actor)
+            return login_redirect()
+        error = "Usuario o contraseña incorrectos, o la cuenta está desactivada."
+
+    return render_template("login.html", error=error)
+
+
+@app.get("/logout")
+@app.get("/admin/logout")
+def logout():
+    user = session_user()
+    if user:
+        with db_session() as db:
+            audit_action(db, "logout", "session", user["id"], user["username"], before={"role": user["role"]}, actor=user)
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.get("/admin")
+def admin_view():
+    user = session_user()
+    if not user:
+        return redirect(url_for("login"))
+    if user["role"] != "admin":
+        return redirect(url_for("operator_view"))
+    return render_template("index.html", view="admin", current_user=user)
+
+
+@app.get("/api/status")
+def status():
+    user = session_user()
+    if not user:
+        return api_error("Inicia sesión para continuar.", 401)
+    return jsonify({
+        "ok": True,
+        "server_time": timestamp_now(),
+        "database": "SQLite",
+        "role": user["role"],
+        "user": {"id": user["id"], "username": user["username"], "display_name": user["display_name"]},
+    })
+
+
+@app.get("/api/day")
+def get_day():
+    if not session_user():
+        return api_error("Inicia sesión para consultar la continuidad.", 401)
+    try:
+        air_date = valid_date(request.args.get("date"))
+    except ValueError as exc:
+        return api_error(str(exc))
+
+    with db_session() as db:
+        programs = db.execute(
+            "SELECT * FROM programs WHERE air_date = ? ORDER BY scheduled_start, sort_order, id", (air_date,)
+        ).fetchall()
+        payload = []
+        for program in programs:
+            breaks = db.execute(
+                "SELECT * FROM breaks WHERE program_id = ? ORDER BY scheduled_time, sort_order, id",
+                (program["id"],),
+            ).fetchall()
+            break_items = []
+            for item in breaks:
+                spots = db.execute(
+                    "SELECT * FROM spots WHERE break_id = ? ORDER BY sort_order, id", (item["id"],)
+                ).fetchall()
+                break_items.append({**dict(item), "spots": [dict(spot) for spot in spots]})
+            payload.append({**dict(program), "breaks": break_items})
+    return jsonify({"ok": True, "date": air_date, "programs": payload})
+
+
+@app.get("/api/users")
+def list_users():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        rows = db.execute(
+            "SELECT id, username, display_name, role, active, created_at, last_login_at FROM users ORDER BY active DESC, role, username COLLATE NOCASE"
+        ).fetchall()
+    return jsonify({"ok": True, "users": [dict(row) for row in rows]})
+
+
+@app.post("/api/users")
+def create_user():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        username = clean_text(data.get("username"), "usuario", 32)
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", username):
+            raise ValueError("El usuario debe tener entre 3 y 32 caracteres: letras, números, punto, guion o guion bajo.")
+        display_name = clean_text(data.get("display_name"), "nombre", 80)
+        password = str(data.get("password") or "")
+        role = str(data.get("role") or "")
+        if role not in {"admin", "operator"}:
+            raise ValueError("Selecciona un rol válido.")
+        if len(password) < 10:
+            raise ValueError("La contraseña debe tener al menos 10 caracteres.")
+        now = timestamp_now()
+        with db_session() as db:
+            cur = db.execute(
+                "INSERT INTO users (username, display_name, password_hash, role, active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
+                (username, display_name, generate_password_hash(password), role, now, now),
+            )
+            audit_action(
+                db, "create", "user", cur.lastrowid, username,
+                after={"username": username, "display_name": display_name, "role": role, "active": True, "password_set": True},
+            )
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except sqlite3.IntegrityError:
+        return api_error("Ya existe una cuenta con ese nombre de usuario.", 409)
+    except ValueError as exc:
+        return api_error(str(exc))
+
+
+@app.put("/api/users/<int:user_id>")
+def update_user(user_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    current = session_user()
+    try:
+        username = clean_text(data.get("username"), "usuario", 32)
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", username):
+            raise ValueError("El usuario debe tener entre 3 y 32 caracteres: letras, números, punto, guion o guion bajo.")
+        display_name = clean_text(data.get("display_name"), "nombre", 80)
+        role = str(data.get("role") or "")
+        if role not in {"admin", "operator"}:
+            raise ValueError("Selecciona un rol válido.")
+        active = 1 if data.get("active", True) else 0
+        password = str(data.get("password") or "")
+        if password and len(password) < 10:
+            raise ValueError("La nueva contraseña debe tener al menos 10 caracteres.")
+        if current and current["id"] == user_id and (role != "admin" or not active):
+            raise ValueError("No puedes desactivar ni cambiar el rol de tu propia cuenta mientras estás conectado.")
+
+        with db_session() as db:
+            target = db.execute(
+                "SELECT id, username, display_name, role, active FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            if not target:
+                return api_error("No se encontró la cuenta.", 404)
+            if target["role"] == "admin" and target["active"] and (role != "admin" or not active):
+                active_admins = db.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1").fetchone()[0]
+                if active_admins <= 1:
+                    return api_error("No puedes dejar el sistema sin un administrador activo.", 409)
+            before = row_snapshot(target, ("username", "display_name", "role", "active"))
+            after = {"username": username, "display_name": display_name, "role": role, "active": bool(active)}
+            if password:
+                after["password_changed"] = True
+                db.execute(
+                    "UPDATE users SET username = ?, display_name = ?, role = ?, active = ?, password_hash = ?, updated_at = ? WHERE id = ?",
+                    (username, display_name, role, active, generate_password_hash(password), timestamp_now(), user_id),
+                )
+            else:
+                after["password_changed"] = False
+                db.execute(
+                    "UPDATE users SET username = ?, display_name = ?, role = ?, active = ?, updated_at = ? WHERE id = ?",
+                    (username, display_name, role, active, timestamp_now(), user_id),
+                )
+            if before != {k: after[k] for k in before.keys()} or password:
+                audit_action(db, "update", "user", user_id, username, before=before, after=after)
+        if current and current["id"] == user_id:
+            session["username"] = username
+            session["display_name"] = display_name
+            session["role"] = role
+        return jsonify({"ok": True})
+    except sqlite3.IntegrityError:
+        return api_error("Ya existe una cuenta con ese nombre de usuario.", 409)
+    except ValueError as exc:
+        return api_error(str(exc))
+
+
+@app.get("/api/catalogs")
+def get_catalogs():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        programs = db.execute(
+            "SELECT id, title FROM program_catalog WHERE active = 1 ORDER BY title COLLATE NOCASE"
+        ).fetchall()
+        spots = db.execute(
+            "SELECT id, name, client, duration_sec FROM spot_catalog WHERE active = 1 ORDER BY name COLLATE NOCASE, id"
+        ).fetchall()
+    return jsonify({"ok": True, "programs": [dict(row) for row in programs], "spots": [dict(row) for row in spots]})
+
+
+@app.post("/api/catalog/programs")
+def create_program_catalog_item():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        title = clean_text(data.get("title"), "nombre del programa")
+        with db_session() as db:
+            cur = db.execute(
+                "INSERT INTO program_catalog (title, active, created_at) VALUES (?, 1, ?)",
+                (title, timestamp_now()),
+            )
+            audit_action(db, "create", "program_catalog", cur.lastrowid, title,
+                         after={"title": title, "active": True})
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except sqlite3.IntegrityError:
+        return api_error("Ese programa ya existe en el catálogo.", 409)
+    except ValueError as exc:
+        return api_error(str(exc))
+
+
+@app.put("/api/catalog/programs/<int:item_id>")
+def update_program_catalog_item(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        title = clean_text(data.get("title"), "nombre del programa")
+        with db_session() as db:
+            target = db.execute("SELECT id, title, active FROM program_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+            if not target:
+                return api_error("No se encontró el programa del catálogo.", 404)
+            before = row_snapshot(target, ("title", "active"))
+            after = {"title": title, "active": True}
+            db.execute("UPDATE program_catalog SET title = ? WHERE id = ? AND active = 1", (title, item_id))
+            if before != after:
+                audit_action(db, "update", "program_catalog", item_id, title, before=before, after=after)
+    except sqlite3.IntegrityError:
+        return api_error("Ya existe otro programa con ese nombre.", 409)
+    except ValueError as exc:
+        return api_error(str(exc))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/catalog/programs/<int:item_id>")
+def archive_program_catalog_item(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        target = db.execute("SELECT id, title, active FROM program_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+        if not target:
+            return api_error("No se encontró el programa del catálogo.", 404)
+        before = row_snapshot(target, ("title", "active"))
+        db.execute("UPDATE program_catalog SET active = 0 WHERE id = ? AND active = 1", (item_id,))
+        audit_action(db, "archive", "program_catalog", item_id, target["title"], before=before,
+                     after={"title": target["title"], "active": False})
+    return jsonify({"ok": True})
+
+
+@app.post("/api/catalog/spots")
+def create_spot_catalog_item():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        name = clean_text(data.get("name"), "nombre del spot")
+        client = clean_text(data.get("client"), "cliente", 120, allow_empty=True)
+        duration = int(data.get("duration_sec") or 0)
+        if duration < 0 or duration > 3600:
+            raise ValueError("La duración debe estar entre 0 y 3600 segundos.")
+        with db_session() as db:
+            cur = db.execute(
+                "INSERT INTO spot_catalog (name, client, duration_sec, active, created_at) VALUES (?, ?, ?, 1, ?)",
+                (name, client, duration, timestamp_now()),
+            )
+            audit_action(db, "create", "spot_catalog", cur.lastrowid, name,
+                         after={"name": name, "client": client, "duration_sec": duration, "active": True})
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Revisa los datos del spot.")
+
+
+@app.put("/api/catalog/spots/<int:item_id>")
+def update_spot_catalog_item(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        name = clean_text(data.get("name"), "nombre del spot")
+        client = clean_text(data.get("client"), "cliente", 120, allow_empty=True)
+        duration = int(data.get("duration_sec") or 0)
+        if duration < 0 or duration > 3600:
+            raise ValueError("La duración debe estar entre 0 y 3600 segundos.")
+        with db_session() as db:
+            target = db.execute(
+                "SELECT id, name, client, duration_sec, active FROM spot_catalog WHERE id = ? AND active = 1",
+                (item_id,),
+            ).fetchone()
+            if not target:
+                return api_error("No se encontró el spot del catálogo.", 404)
+            before = row_snapshot(target, ("name", "client", "duration_sec", "active"))
+            after = {"name": name, "client": client, "duration_sec": duration, "active": True}
+            db.execute(
+                "UPDATE spot_catalog SET name = ?, client = ?, duration_sec = ? WHERE id = ? AND active = 1",
+                (name, client, duration, item_id),
+            )
+            if before != after:
+                audit_action(db, "update", "spot_catalog", item_id, name, before=before, after=after)
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Revisa los datos del spot.")
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/catalog/spots/<int:item_id>")
+def archive_spot_catalog_item(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        target = db.execute("SELECT id, name, client, duration_sec, active FROM spot_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+        if not target:
+            return api_error("No se encontró el spot del catálogo.", 404)
+        before = row_snapshot(target, ("name", "client", "duration_sec", "active"))
+        db.execute("UPDATE spot_catalog SET active = 0 WHERE id = ? AND active = 1", (item_id,))
+        audit_action(db, "archive", "spot_catalog", item_id, target["name"], before=before,
+                     after={"name": target["name"], "client": target["client"], "duration_sec": target["duration_sec"], "active": False})
+    return jsonify({"ok": True})
+
+
+@app.post("/api/programs")
+def create_program():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        air_date = valid_date(data.get("air_date"))
+        catalog_id = int(data.get("catalog_id"))
+        start = valid_time(data.get("scheduled_start", ""), "hora de inicio")
+        end = valid_time(data.get("scheduled_end", ""), "hora de término")
+        with db_session() as db:
+            catalog_item = db.execute(
+                "SELECT title FROM program_catalog WHERE id = ? AND active = 1", (catalog_id,)
+            ).fetchone()
+            if not catalog_item:
+                return api_error("Selecciona un programa válido del catálogo.")
+            conflict = find_program_overlap(db, air_date, start, end)
+            if conflict:
+                return api_error(
+                    f"Horario ocupado: {conflict['title']} está pautado de {conflict['scheduled_start']} a {conflict['scheduled_end']}. Ajusta el horario para que no se encime.", 409
+                )
+            title = catalog_item["title"]
+            order = db.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM programs WHERE air_date = ?", (air_date,)
+            ).fetchone()[0]
+            cur = db.execute(
+                "INSERT INTO programs (air_date, title, scheduled_start, scheduled_end, sort_order, created_at, catalog_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (air_date, title, start, end, order, timestamp_now(), catalog_id),
+            )
+            audit_action(db, "create", "program", cur.lastrowid, title,
+                         after={"air_date": air_date, "title": title, "scheduled_start": start,
+                                "scheduled_end": end, "catalog_id": catalog_id})
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Selecciona un programa del catálogo.")
+
+@app.put("/api/programs/<int:item_id>")
+def update_program(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        catalog_id = int(data.get("catalog_id"))
+        start = valid_time(data.get("scheduled_start", ""), "hora de inicio")
+        end = valid_time(data.get("scheduled_end", ""), "hora de término")
+        with db_session() as db:
+            catalog_item = db.execute(
+                "SELECT title FROM program_catalog WHERE id = ? AND active = 1", (catalog_id,)
+            ).fetchone()
+            if not catalog_item:
+                return api_error("Selecciona un programa válido del catálogo.")
+            target = db.execute("SELECT id, air_date, title, scheduled_start, scheduled_end, catalog_id FROM programs WHERE id = ?", (item_id,)).fetchone()
+            if not target:
+                return api_error("No se encontró el programa.", 404)
+            conflict = find_program_overlap(db, target["air_date"], start, end, exclude_id=item_id)
+            if conflict:
+                return api_error(
+                    f"Horario ocupado: {conflict['title']} está pautado de {conflict['scheduled_start']} a {conflict['scheduled_end']}. Ajusta el horario para que no se encime.", 409
+                )
+            before = row_snapshot(target, ("air_date", "title", "scheduled_start", "scheduled_end", "catalog_id"))
+            after = {"air_date": target["air_date"], "title": catalog_item["title"],
+                     "scheduled_start": start, "scheduled_end": end, "catalog_id": catalog_id}
+            db.execute(
+                "UPDATE programs SET title = ?, scheduled_start = ?, scheduled_end = ?, catalog_id = ? WHERE id = ?",
+                (catalog_item["title"], start, end, catalog_id, item_id),
+            )
+            if before != after:
+                audit_action(db, "update", "program", item_id, catalog_item["title"], before=before, after=after)
+        return jsonify({"ok": True})
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Selecciona un programa del catálogo.")
+
+@app.post("/api/breaks")
+def create_break():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        program_id = int(data.get("program_id"))
+        name = clean_text(data.get("name") or "Corte comercial", "nombre del corte")
+        scheduled_time = valid_time(data.get("scheduled_time", ""), "horario deseado")
+        with db_session() as db:
+            program = db.execute("SELECT id FROM programs WHERE id = ?", (program_id,)).fetchone()
+            if not program:
+                return api_error("No se encontró el programa seleccionado.", 404)
+            order = db.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM breaks WHERE program_id = ?", (program_id,)
+            ).fetchone()[0]
+            cur = db.execute(
+                "INSERT INTO breaks (program_id, name, scheduled_time, sort_order, created_at) VALUES (?, ?, ?, ?, ?)",
+                (program_id, name, scheduled_time, order, timestamp_now()),
+            )
+            parent = db.execute("SELECT title, air_date FROM programs WHERE id = ?", (program_id,)).fetchone()
+            audit_action(db, "create", "break", cur.lastrowid, name,
+                         after={"program_id": program_id, "program": parent["title"],
+                                "air_date": parent["air_date"], "name": name, "scheduled_time": scheduled_time})
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Selecciona un programa válido.")
+
+
+@app.put("/api/breaks/<int:item_id>")
+def update_break(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        name = clean_text(data.get("name"), "nombre del corte")
+        scheduled_time = valid_time(data.get("scheduled_time", ""), "horario deseado")
+        with db_session() as db:
+            target = db.execute(
+                "SELECT b.id, b.program_id, b.name, b.scheduled_time, p.title AS program_title, p.air_date "
+                "FROM breaks b JOIN programs p ON p.id = b.program_id WHERE b.id = ?", (item_id,)
+            ).fetchone()
+            if not target:
+                return api_error("No se encontró el corte.", 404)
+            before = row_snapshot(target, ("program_id", "name", "scheduled_time", "program_title", "air_date"))
+            after = {**before, "name": name, "scheduled_time": scheduled_time}
+            db.execute("UPDATE breaks SET name = ?, scheduled_time = ? WHERE id = ?", (name, scheduled_time, item_id))
+            if before != after:
+                audit_action(db, "update", "break", item_id, name, before=before, after=after)
+        return jsonify({"ok": True})
+    except ValueError as exc:
+        return api_error(str(exc))
+
+
+@app.post("/api/spots")
+def create_spot():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        break_id = int(data.get("break_id"))
+        catalog_id = int(data.get("catalog_id"))
+        color = str(data.get("color") or "default")
+        allowed_colors = {"default", "blue", "green", "yellow", "orange", "red", "purple"}
+        if color not in allowed_colors:
+            return api_error("El color seleccionado no es válido.")
+        with db_session() as db:
+            catalog_item = db.execute(
+                "SELECT name, client, duration_sec FROM spot_catalog WHERE id = ? AND active = 1", (catalog_id,)
+            ).fetchone()
+            if not catalog_item:
+                return api_error("Selecciona un spot válido del catálogo.")
+            item = db.execute("SELECT id FROM breaks WHERE id = ?", (break_id,)).fetchone()
+            if not item:
+                return api_error("No se encontró el corte seleccionado.", 404)
+            order = db.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM spots WHERE break_id = ?", (break_id,)
+            ).fetchone()[0]
+            cur = db.execute(
+                "INSERT INTO spots (break_id, name, client, duration_sec, sort_order, created_at, catalog_id, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (break_id, catalog_item["name"], catalog_item["client"], catalog_item["duration_sec"], order, timestamp_now(), catalog_id, color),
+            )
+            parent = db.execute(
+                "SELECT b.name AS break_name, p.title AS program_title, p.air_date "
+                "FROM breaks b JOIN programs p ON p.id = b.program_id WHERE b.id = ?", (break_id,)
+            ).fetchone()
+            audit_action(db, "create", "spot", cur.lastrowid, catalog_item["name"],
+                         after={"break_id": break_id, "break": parent["break_name"],
+                                "program": parent["program_title"], "air_date": parent["air_date"],
+                                "name": catalog_item["name"], "client": catalog_item["client"],
+                                "duration_sec": catalog_item["duration_sec"], "catalog_id": catalog_id, "color": color})
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Selecciona un corte y un spot válidos.")
+
+@app.put("/api/spots/<int:item_id>")
+def update_spot(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        catalog_id = int(data.get("catalog_id"))
+        color = str(data.get("color") or "default")
+        allowed_colors = {"default", "blue", "green", "yellow", "orange", "red", "purple"}
+        if color not in allowed_colors:
+            return api_error("El color seleccionado no es válido.")
+        with db_session() as db:
+            catalog_item = db.execute(
+                "SELECT name, client, duration_sec FROM spot_catalog WHERE id = ? AND active = 1", (catalog_id,)
+            ).fetchone()
+            if not catalog_item:
+                return api_error("Selecciona un spot válido del catálogo.")
+            target = db.execute(
+                "SELECT s.id, s.break_id, s.name, s.client, s.duration_sec, s.catalog_id, s.color, "
+                "b.name AS break_name, p.title AS program_title, p.air_date "
+                "FROM spots s JOIN breaks b ON b.id = s.break_id JOIN programs p ON p.id = b.program_id "
+                "WHERE s.id = ?", (item_id,)
+            ).fetchone()
+            if not target:
+                return api_error("No se encontró el spot.", 404)
+            before = row_snapshot(target, ("break_id", "name", "client", "duration_sec", "catalog_id", "color", "break_name", "program_title", "air_date"))
+            after = {**before, "name": catalog_item["name"], "client": catalog_item["client"],
+                     "duration_sec": catalog_item["duration_sec"], "catalog_id": catalog_id, "color": color}
+            db.execute(
+                "UPDATE spots SET name = ?, client = ?, duration_sec = ?, catalog_id = ?, color = ? WHERE id = ?",
+                (catalog_item["name"], catalog_item["client"], catalog_item["duration_sec"], catalog_id, color, item_id),
+            )
+            if before != after:
+                audit_action(db, "update", "spot", item_id, catalog_item["name"], before=before, after=after)
+        return jsonify({"ok": True})
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Selecciona un spot del catálogo.")
+
+@app.post("/api/record")
+def record_event():
+    denied = require_api_role("operator")
+    if denied:
+        return denied
+    user = session_user()
+    if not user or user["role"] != "operator":
+        return api_error("Inicia sesión con una cuenta de operador.", 403)
+    data = request.get_json(silent=True) or {}
+    event_type = str(data.get("event_type") or "")
+    try:
+        target_id = int(data.get("target_id"))
+    except (TypeError, ValueError) as exc:
+        return api_error(str(exc) or "El registro seleccionado no es válido.")
+    if event_type not in {"program_start", "program_end", "break_start"}:
+        return api_error("Tipo de registro no válido.")
+
+    now = timestamp_now()
+    column = {"program_start": "actual_start", "program_end": "actual_end", "break_start": "actual_start"}[event_type]
+    table = "breaks" if event_type == "break_start" else "programs"
+    label = {"program_start": "Entrada de programa", "program_end": "Fin de programa", "break_start": "Entrada de corte"}[event_type]
+    try:
+        with db_session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(f"SELECT * FROM {table} WHERE id = ?", (target_id,)).fetchone()
+            if not row:
+                db.rollback()
+                return api_error("No se encontró el elemento seleccionado.", 404)
+            if row[column]:
+                db.rollback()
+                return api_error(f"Este registro ya tiene hora real: {row[column]}.", 409)
+            if event_type == "program_end" and not row["actual_start"]:
+                db.rollback()
+                return api_error("Primero registra la entrada del programa.", 409)
+            db.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (now, target_id))
+            db.execute(
+                "INSERT INTO event_log (event_type, target_id, occurred_at, operator, detail, user_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (event_type, target_id, now, user["display_name"], label, user["id"]),
+            )
+            entity_label = row["title"] if table == "programs" else row["name"]
+            before = {column: None}
+            after = {column: now}
+            audit_action(db, "record", "program" if table == "programs" else "break",
+                         target_id, entity_label, before=before, after=after, actor=user)
+            db.commit()
+        return jsonify({"ok": True, "recorded_at": now, "message": f"{label} registrada."})
+    except sqlite3.Error:
+        return api_error("No fue posible guardar el registro. Intenta nuevamente.", 500)
+
+
+@app.delete("/api/programs/<int:item_id>")
+def delete_program(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        target = db.execute("SELECT id, air_date, title, scheduled_start, scheduled_end FROM programs WHERE id = ?", (item_id,)).fetchone()
+        if not target:
+            return api_error("No se encontró el programa.", 404)
+        break_rows = db.execute(
+            "SELECT id, name, scheduled_time, actual_start FROM breaks WHERE program_id = ? ORDER BY sort_order, id",
+            (item_id,),
+        ).fetchall()
+        nested_breaks = []
+        for break_row in break_rows:
+            child_spots = db.execute(
+                "SELECT id, name, client, duration_sec, catalog_id FROM spots WHERE break_id = ? ORDER BY sort_order, id",
+                (break_row["id"],),
+            ).fetchall()
+            nested_breaks.append({**dict(break_row), "spots": [dict(spot) for spot in child_spots]})
+        before = {"program": dict(target), "breaks": nested_breaks}
+        audit_action(db, "delete", "program", item_id, target["title"], before=before)
+        db.execute("DELETE FROM programs WHERE id = ?", (item_id,))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/breaks/<int:item_id>")
+def delete_break(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        target = db.execute(
+            "SELECT b.id, b.program_id, b.name, b.scheduled_time, p.title AS program_title, p.air_date "
+            "FROM breaks b JOIN programs p ON p.id = b.program_id WHERE b.id = ?", (item_id,)
+        ).fetchone()
+        if not target:
+            return api_error("No se encontró el corte.", 404)
+        child_spots = db.execute(
+            "SELECT id, name, client, duration_sec, catalog_id FROM spots WHERE break_id = ? ORDER BY sort_order, id",
+            (item_id,),
+        ).fetchall()
+        before = {"break": dict(target), "spots": [dict(spot) for spot in child_spots]}
+        audit_action(db, "delete", "break", item_id, target["name"], before=before)
+        db.execute("DELETE FROM breaks WHERE id = ?", (item_id,))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/spots/<int:item_id>")
+def delete_spot(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        target = db.execute(
+            "SELECT s.id, s.name, s.client, s.duration_sec, s.catalog_id, s.color, s.break_id, "
+            "b.name AS break_name, p.title AS program_title, p.air_date "
+            "FROM spots s JOIN breaks b ON b.id = s.break_id JOIN programs p ON p.id = b.program_id "
+            "WHERE s.id = ?", (item_id,)
+        ).fetchone()
+        if not target:
+            return api_error("No se encontró el spot.", 404)
+        audit_action(db, "delete", "spot", item_id, target["name"], before=dict(target))
+        db.execute("DELETE FROM spots WHERE id = ?", (item_id,))
+    return jsonify({"ok": True})
+
+
+@app.get("/api/audit")
+def get_audit_log():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+
+    try:
+        limit = int(request.args.get("limit", "250"))
+    except ValueError:
+        limit = 250
+    limit = max(1, min(limit, 1000))
+    query = (request.args.get("q") or "").strip()[:120]
+    date_from = (request.args.get("from") or "").strip()
+    date_to = (request.args.get("to") or "").strip()
+
+    clauses = []
+    params: list[Any] = []
+    if date_from:
+        try:
+            date_from = valid_date(date_from)
+        except ValueError as exc:
+            return api_error(str(exc))
+        clauses.append("date(occurred_at) >= date(?)")
+        params.append(date_from)
+    if date_to:
+        try:
+            date_to = valid_date(date_to)
+        except ValueError as exc:
+            return api_error(str(exc))
+        clauses.append("date(occurred_at) <= date(?)")
+        params.append(date_to)
+    if query:
+        like = f"%{query}%"
+        clauses.append("(actor_username LIKE ? OR actor_display_name LIKE ? OR action LIKE ? OR entity_type LIKE ? OR entity_label LIKE ? OR before_json LIKE ? OR after_json LIKE ?)")
+        params.extend([like] * 7)
+
+    where_sql = " WHERE " + " AND ".join(clauses) if clauses else ""
+    with db_session() as db:
+        rows = db.execute(
+            "SELECT id, occurred_at, actor_username, actor_display_name, actor_role, action, "
+            "entity_type, entity_id, entity_label, before_json, after_json, ip_address "
+            f"FROM audit_log{where_sql} ORDER BY id DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+    entries = []
+    for row in rows:
+        item = dict(row)
+        for key in ("before_json", "after_json"):
+            raw = item[key]
+            try:
+                item[key] = json.loads(raw) if raw else None
+            except (TypeError, json.JSONDecodeError):
+                item[key] = None
+        entries.append(item)
+    return jsonify({"ok": True, "entries": entries, "count": len(entries), "limit": limit})
+
+
+@app.get("/api/export.csv")
+def export_csv():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    try:
+        air_date = valid_date(request.args.get("date"))
+    except ValueError as exc:
+        return api_error(str(exc))
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Fecha", "Programa", "Inicio programado", "Fin programado", "Inicio real", "Fin real",
+        "Corte", "Horario deseado", "Entrada real del corte", "Spot", "Cliente", "Duración (segundos)"
+    ])
+    with db_session() as db:
+        programs = db.execute(
+            "SELECT * FROM programs WHERE air_date = ? ORDER BY scheduled_start, sort_order, id", (air_date,)
+        ).fetchall()
+        for program in programs:
+            breaks = db.execute(
+                "SELECT * FROM breaks WHERE program_id = ? ORDER BY scheduled_time, sort_order, id", (program["id"],)
+            ).fetchall()
+            if not breaks:
+                writer.writerow([air_date, program["title"], program["scheduled_start"], program["scheduled_end"],
+                                 program["actual_start"] or "", program["actual_end"] or "", "", "", "", "", "", ""])
+            for br in breaks:
+                spots = db.execute("SELECT * FROM spots WHERE break_id = ? ORDER BY sort_order, id", (br["id"],)).fetchall()
+                common = [air_date, program["title"], program["scheduled_start"], program["scheduled_end"],
+                          program["actual_start"] or "", program["actual_end"] or "", br["name"],
+                          br["scheduled_time"], br["actual_start"] or ""]
+                if spots:
+                    for spot in spots:
+                        writer.writerow(common + [spot["name"], spot["client"], spot["duration_sec"]])
+                else:
+                    writer.writerow(common + ["", "", ""])
+    response = make_response("\ufeff" + output.getvalue())
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = f"attachment; filename=continuidad_{air_date}.csv"
+    return response
+
+
+init_db()
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "5000")), debug=False)
