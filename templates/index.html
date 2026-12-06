@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if view == 'admin' %}Administración{% else %}Operación{% endif %} · Continuidad TV</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.6">
+</head>
+<body data-view="{{ view }}">
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">CT</div>
+        <div><strong>CONTINUIDAD</strong><span>TV · OPERACIONES</span></div>
+      </div>
+      <div class="side-label">{% if view == 'admin' %}ADMINISTRACIÓN{% else %}OPERACIÓN{% endif %}</div>
+      <a class="nav-item active" href="#dashboard"><span class="nav-icon">▦</span> {% if view == 'admin' %}Panel administrativo{% else %}Continuidad del día{% endif %}</a>
+      <a class="nav-item" href="#schedule"><span class="nav-icon">◷</span> Escaleta</a>
+      <a class="nav-item" href="/logout"><span class="nav-icon">⇄</span> Cambiar de usuario</a>
+      <div class="sidebar-bottom">
+        <div class="server-indicator"><span class="live-dot"></span><div><b>Servidor local</b><small id="serverStatus">Conectando...</small></div></div>
+        <div class="sidebar-version">{% if view == 'admin' %}MÓDULO DE ADMINISTRACIÓN{% else %}MÓDULO DE OPERACIÓN{% endif %} · 3.6</div>
+      </div>
+    </aside>
+
+    <main class="main-content" id="dashboard">
+      <header class="topbar">
+        <div>
+          <div class="eyebrow">CENTRO DE OPERACIONES / TRANSMISIÓN</div>
+          <h1>{% if view == 'admin' %}Administración de continuidad{% else %}Continuidad del día{% endif %}</h1>
+          <p class="page-subtitle">{% if view == 'admin' %}Diseña y actualiza programas, cortes comerciales y spots de la jornada.{% else %}Consulta la escaleta y registra las horas reales de transmisión.{% endif %}</p>
+        </div>
+        <div class="topbar-controls">
+          <label class="top-control"><span>FECHA DE OPERACIÓN</span><input id="airDate" type="date"></label>
+          <div class="account-badge">
+            <span>SESIÓN ACTIVA · {% if view == 'admin' %}ADMINISTRADOR{% else %}OPERADOR{% endif %}</span>
+            <strong>{{ current_user.display_name }}</strong>
+            <small>@{{ current_user.username }}</small>
+          </div>
+          {% if view == 'admin' %}
+            <button class="secondary-button catalog-button" id="catalogsBtn" type="button">▤ Catálogos</button>
+            <button class="secondary-button users-button" id="usersBtn" type="button">♙ Usuarios</button>
+            <button class="secondary-button audit-button" id="auditBtn" type="button">▤ Bitácora</button>
+            <a class="export-button" id="exportBtn" href="#" title="Exportar reporte CSV">↓ <span>Exportar CSV</span></a>
+          {% endif %}
+          <a class="logout-button" href="/logout">Cerrar sesión</a>
+        </div>
+      </header>
+
+      <section class="summary-grid" aria-label="Resumen de continuidad">
+        <article class="summary-card"><div class="summary-top"><span>PROGRAMAS DEL DÍA</span><span class="summary-icon blue">▣</span></div><strong id="programCount">0</strong><small>En la jornada seleccionada</small></article>
+        <article class="summary-card"><div class="summary-top"><span>CORTES COMERCIALES</span><span class="summary-icon purple">Ⅱ</span></div><strong id="breakCount">0</strong><small><span id="recordedBreakCount">0</span> registrados</small></article>
+        <article class="summary-card"><div class="summary-top"><span>SPOTS PROGRAMADOS</span><span class="summary-icon orange">▤</span></div><strong id="spotCount">0</strong><small>Dentro de los cortes del día</small></article>
+        <article class="summary-card"><div class="summary-top"><span>ESTADO DE LA JORNADA</span><span class="summary-icon green">●</span></div><strong class="status-word" id="dayStatus">SIN DATOS</strong><small id="dayStatusDetail">{% if view == 'admin' %}Agrega la programación para comenzar{% else %}Esperando programación del administrador{% endif %}</small></article>
+      </section>
+
+      <section class="schedule-section" id="schedule">
+        <div class="section-heading">
+          <div><div class="eyebrow">RUNDOWN / LOG DE TRANSMISIÓN</div><h2>Escaleta de programación</h2><p>Jornada de referencia de 07:00 a 00:00 horas.</p></div>
+          {% if view == 'admin' %}
+            <button class="primary-button" id="addProgramBtn">＋ Nuevo programa</button>
+          {% else %}
+            <div class="operator-mode-label"><span class="live-dot"></span> MODO OPERADOR · SOLO REGISTRO</div>
+          {% endif %}
+        </div>
+        <div class="legend-row">
+          <span><i class="legend-dot scheduled"></i>Programado</span>
+          <span><i class="legend-dot live"></i>En curso</span>
+          <span><i class="legend-dot done"></i>Registrado</span>
+          {% if view == 'operator' %}<span class="keyboard-hint"><kbd>ENTER</kbd> Registra el corte seleccionado</span>{% else %}<span class="keyboard-hint">Edición de la escaleta y pauta comercial</span>{% endif %}
+        </div>
+        <div id="scheduleList" class="schedule-list">
+          <div class="loading-state">Cargando programación…</div>
+        </div>
+        <div class="empty-guidance" id="emptyGuidance" hidden>
+          <div class="empty-icon">▦</div>
+          <h3>Esta jornada todavía no tiene programación</h3>
+          <p>{% if view == 'admin' %}Agrega el primer programa para comenzar a construir la continuidad del día.{% else %}La escaleta aparecerá aquí cuando administración cargue la programación.{% endif %}</p>
+          {% if view == 'admin' %}<button class="primary-button" id="emptyAddProgramBtn">＋ Agregar primer programa</button>{% endif %}
+        </div>
+      </section>
+
+      <footer class="page-footer"><span>CONTINUIDAD TV <b>•</b> {% if view == 'admin' %}PANEL ADMINISTRATIVO{% else %}PANEL DE OPERACIÓN{% endif %}</span><span>La hora real se toma del reloj del servidor.</span></footer>
+    </main>
+  </div>
+
+  {% if view == 'admin' %}
+  <dialog id="programDialog" class="modal">
+    <form id="programForm" class="modal-card">
+      <div class="modal-header"><div><div class="eyebrow">ESCALETA DEL DÍA</div><h3 id="programDialogTitle">Agregar programa</h3></div><button type="button" class="close-button" data-close="programDialog">×</button></div>
+      <input type="hidden" name="item_id">
+      <label class="picker-label" for="programCatalogSearch">Buscar programa del catálogo
+        <div class="search-picker" id="programPicker">
+          <input id="programCatalogSearch" type="search" placeholder="Escribe el nombre del programa…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="programCatalogResults" aria-expanded="false" required>
+          <input type="hidden" name="catalog_id" id="programCatalogId">
+          <div class="search-picker-results" id="programCatalogResults" role="listbox" hidden></div>
+          <div class="search-picker-hint" id="programCatalogHint" aria-live="polite">Escribe para buscar y selecciona un resultado.</div>
+        </div>
+      </label>
+      <p class="form-help">Los programas se dan de alta una sola vez en <button type="button" class="inline-link" data-open-catalogs>Catálogos</button>. Aquí solo eliges cuál va en la continuidad.</p>
+      <div class="form-row"><label>Inicio programado<input name="scheduled_start" type="time" required value="07:00"></label><label>Fin programado<input name="scheduled_end" type="time" required value="08:00"></label></div>
+      <div class="modal-actions"><button type="button" class="secondary-button" data-close="programDialog">Cancelar</button><button class="primary-button" type="submit">Guardar programa</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="breakDialog" class="modal">
+    <form id="breakForm" class="modal-card">
+      <div class="modal-header"><div><div class="eyebrow">PAUTA COMERCIAL</div><h3 id="breakDialogTitle">Agregar corte</h3></div><button type="button" class="close-button" data-close="breakDialog">×</button></div>
+      <input type="hidden" name="program_id"><input type="hidden" name="item_id">
+      <label>Nombre del corte<input name="name" maxlength="160" value="Corte comercial" required></label>
+      <label>Horario deseado de entrada<input name="scheduled_time" type="time" required></label>
+      <div class="modal-actions"><button type="button" class="secondary-button" data-close="breakDialog">Cancelar</button><button class="primary-button" type="submit">Guardar corte</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="spotDialog" class="modal">
+    <form id="spotForm" class="modal-card">
+      <div class="modal-header"><div><div class="eyebrow">INVENTARIO DEL CORTE</div><h3 id="spotDialogTitle">Agregar spot</h3></div><button type="button" class="close-button" data-close="spotDialog">×</button></div>
+      <input type="hidden" name="break_id"><input type="hidden" name="item_id">
+      <label class="picker-label" for="spotCatalogSearch">Buscar spot del catálogo
+        <div class="search-picker" id="spotPicker">
+          <input id="spotCatalogSearch" type="search" placeholder="Escribe el nombre o cliente del spot…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="spotCatalogResults" aria-expanded="false" required>
+          <input type="hidden" name="catalog_id" id="spotCatalogId">
+          <div class="search-picker-results" id="spotCatalogResults" role="listbox" hidden></div>
+          <div class="search-picker-hint" id="spotCatalogHint" aria-live="polite">Busca por nombre del comercial o cliente.</div>
+        </div>
+      </label>
+      <p class="form-help">El nombre, cliente y duración se completan desde el catálogo. Puedes administrar los spots en <button type="button" class="inline-link" data-open-catalogs>Catálogos</button>.</p>
+      <label for="spotColor">Color identificador
+        <select id="spotColor" name="color">
+          <option value="default">Normal (sin color)</option>
+          <option value="blue">Azul · Especial</option>
+          <option value="green">Verde · Prioritario</option>
+          <option value="yellow">Amarillo · Atención</option>
+          <option value="orange">Naranja · Patrocinado</option>
+          <option value="red">Rojo · Urgente</option>
+          <option value="purple">Morado · Institucional</option>
+        </select>
+      </label>
+      <div class="modal-actions"><button type="button" class="secondary-button" data-close="spotDialog">Cancelar</button><button class="primary-button" type="submit">Guardar spot</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="catalogDialog" class="modal catalog-modal">
+    <div class="modal-card catalog-modal-card">
+      <div class="modal-header"><div><div class="eyebrow">BIBLIOTECA PERMANENTE</div><h3>Catálogos de programas y spots</h3><p class="catalog-subtitle">Registra cada elemento una sola vez y reutilízalo en las continuidades diarias.</p></div><button type="button" class="close-button" data-close="catalogDialog">×</button></div>
+      <div class="catalog-grid">
+        <section class="catalog-panel">
+          <div class="catalog-panel-heading"><div><b>Programas</b><small>Programas disponibles para la escaleta</small></div><span class="catalog-count" id="programCatalogCount">0</span></div>
+          <form id="programCatalogForm" class="catalog-form">
+            <input type="hidden" name="item_id">
+            <label>Nombre del programa<input name="title" maxlength="160" required placeholder="Ej. Noticiero Matutino"></label>
+            <div class="catalog-form-actions"><button type="button" class="secondary-button" data-reset-catalog="program">Limpiar</button><button type="submit" class="primary-button" id="programCatalogSubmit">Agregar programa</button></div>
+          </form>
+          <label class="catalog-filter">Buscar en programas guardados
+            <input id="programCatalogFilter" type="search" placeholder="Filtrar por nombre…" autocomplete="off">
+          </label>
+          <div class="catalog-list" id="programCatalogList"><div class="loading-state">Cargando…</div></div>
+        </section>
+        <section class="catalog-panel">
+          <div class="catalog-panel-heading"><div><b>Spots comerciales</b><small>Inventario reutilizable de comerciales</small></div><span class="catalog-count" id="spotCatalogCount">0</span></div>
+          <form id="spotCatalogForm" class="catalog-form">
+            <input type="hidden" name="item_id">
+            <label>Nombre o identificación<input name="name" maxlength="160" required placeholder="Ej. SPOT 001 - Campaña"></label>
+            <label>Cliente / anunciante <span class="optional">(opcional)</span><input name="client" maxlength="120" placeholder="Nombre del cliente"></label>
+            <label>Duración en segundos<input name="duration_sec" type="number" min="0" max="3600" value="20"></label>
+            <div class="catalog-form-actions"><button type="button" class="secondary-button" data-reset-catalog="spot">Limpiar</button><button type="submit" class="primary-button" id="spotCatalogSubmit">Agregar spot</button></div>
+          </form>
+          <label class="catalog-filter">Buscar en spots guardados
+            <input id="spotCatalogFilter" type="search" placeholder="Filtrar por spot o cliente…" autocomplete="off">
+          </label>
+          <div class="catalog-list" id="spotCatalogList"><div class="loading-state">Cargando…</div></div>
+        </section>
+      </div>
+      <div class="modal-actions catalog-bottom-actions"><button type="button" class="primary-button" data-close="catalogDialog">Listo</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="auditDialog" class="modal audit-modal">
+    <div class="modal-card audit-modal-card">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">TRAZABILIDAD DEL SISTEMA</div>
+          <h3>Bitácora de cambios</h3>
+          <p class="catalog-subtitle">Consulta quién creó, modificó, archivó o eliminó elementos, y quién registró eventos de transmisión.</p>
+        </div>
+        <button type="button" class="close-button" data-close="auditDialog">×</button>
+      </div>
+      <div class="audit-toolbar">
+        <label>Buscar por usuario, acción o elemento
+          <input id="auditFilter" type="search" placeholder="Ej. Juan, programa, spot, eliminar…" autocomplete="off">
+        </label>
+        <button class="secondary-button" type="button" id="auditReload">Actualizar bitácora</button>
+      </div>
+      <div class="audit-summary"><span id="auditCount">Cargando registros…</span><span>Se muestran los 500 eventos más recientes como máximo.</span></div>
+      <div class="audit-list" id="auditList"><div class="loading-state">Cargando bitácora…</div></div>
+      <div class="modal-actions audit-bottom-actions"><button type="button" class="primary-button" data-close="auditDialog">Cerrar</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="usersDialog" class="modal users-modal">
+    <div class="modal-card users-modal-card">
+      <div class="modal-header">
+        <div><div class="eyebrow">CONTROL DE ACCESO</div><h3>Usuarios del sistema</h3><p class="catalog-subtitle">Crea cuentas individuales para administradores y operadores. Las contraseñas se protegen mediante hash; no se guardan en texto plano.</p></div>
+        <button type="button" class="close-button" data-close="usersDialog">×</button>
+      </div>
+      <div class="users-layout">
+        <section class="users-form-panel">
+          <h4 id="userFormTitle">Crear usuario</h4>
+          <form id="userForm" class="catalog-form">
+            <input type="hidden" name="item_id">
+            <label>Nombre de usuario<input name="username" maxlength="32" required autocomplete="off" placeholder="Ej. operador01"></label>
+            <label>Nombre para mostrar<input name="display_name" maxlength="80" required placeholder="Ej. Juan Pérez"></label>
+            <label>Rol<select name="role" required><option value="operator">Operador</option><option value="admin">Administrador</option></select></label>
+            <label>Contraseña <span class="optional" id="userPasswordHint">(mínimo 10 caracteres)</span><input name="password" type="password" minlength="10" autocomplete="new-password" placeholder="Mínimo 10 caracteres"></label>
+            <label class="user-active-toggle"><input type="checkbox" name="active" checked> Cuenta activa</label>
+            <p class="form-help">Al editar, deja la contraseña vacía para conservar la actual. Desactivar una cuenta impide que pueda volver a iniciar sesión.</p>
+            <div class="catalog-form-actions"><button type="button" class="secondary-button" id="userFormReset">Limpiar</button><button type="submit" class="primary-button" id="userSubmit">Crear usuario</button></div>
+          </form>
+        </section>
+        <section class="users-list-panel">
+          <div class="catalog-panel-heading"><div><b>Cuentas registradas</b><small>Usuarios almacenados en la base de datos</small></div><span class="catalog-count" id="userCount">0</span></div>
+          <div class="users-list" id="usersList"><div class="loading-state">Cargando usuarios…</div></div>
+        </section>
+      </div>
+      <div class="modal-actions catalog-bottom-actions"><button type="button" class="primary-button" data-close="usersDialog">Listo</button></div>
+    </div>
+  </dialog>
+  {% endif %}
+
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+  <script src="{{ url_for('static', filename='app.js') }}?v=3.6"></script>
+</body>
+</html>
