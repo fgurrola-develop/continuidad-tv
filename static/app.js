@@ -1,0 +1,917 @@
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const VIEW = document.body.dataset.view;
+const IS_ADMIN = VIEW === 'admin';
+const IS_OPERATOR = VIEW === 'operator';
+const localDate = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const state = { programs: [], catalogs: { programs: [], spots: [] }, users: [], auditEntries: [], selectedBreakId: null, date: localDate(), refreshing: false };
+
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const timePart = (value) => value ? String(value).slice(11, 16) : '—';
+const timePartSeconds = (value) => value ? String(value).slice(11, 19) : '—';
+
+function toast(message, type = 'success') {
+  const node = document.createElement('div');
+  node.className = `toast ${type === 'error' ? 'error' : ''}`;
+  node.textContent = message;
+  $('#toastRegion').appendChild(node);
+  setTimeout(() => node.remove(), 3800);
+}
+
+async function api(url, options = {}) {
+  const response = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.ok === false) throw new Error(data.error || `Error ${response.status}`);
+  return data;
+}
+
+function programStatus(program) {
+  if (program.actual_end) return ['done', 'FINALIZADO'];
+  if (program.actual_start) return ['live', 'EN CURSO'];
+  return ['pending', 'PENDIENTE'];
+}
+function breakStatus(item) {
+  return item.actual_start ? ['done', 'REGISTRADO'] : ['pending', 'PENDIENTE'];
+}
+function durationLabel(seconds) {
+  const n = Number(seconds || 0);
+  return n ? `${n} s` : '—';
+}
+function getProgram(id) {
+  return state.programs.find(item => item.id === Number(id));
+}
+function getBreak(id) {
+  return state.programs.flatMap(p => p.breaks || []).find(item => item.id === Number(id));
+}
+function getSpot(id) {
+  return state.programs.flatMap(p => p.breaks || []).flatMap(b => b.spots || []).find(item => item.id === Number(id));
+}
+
+function render() {
+  const programs = state.programs;
+  const breaks = programs.flatMap(p => p.breaks || []);
+  const spots = breaks.flatMap(b => b.spots || []);
+  const registeredBreaks = breaks.filter(b => b.actual_start).length;
+  $('#programCount').textContent = programs.length;
+  $('#breakCount').textContent = breaks.length;
+  $('#spotCount').textContent = spots.length;
+  $('#recordedBreakCount').textContent = registeredBreaks;
+  const started = programs.filter(p => p.actual_start).length;
+  const finished = programs.filter(p => p.actual_end).length;
+  const dayStatus = !programs.length ? 'SIN DATOS' : finished === programs.length ? 'COMPLETA' : started ? 'EN OPERACIÓN' : 'PROGRAMADA';
+  $('#dayStatus').textContent = dayStatus;
+  $('#dayStatusDetail').textContent = !programs.length
+    ? (IS_ADMIN ? 'Agrega la programación para comenzar' : 'Esperando programación del administrador')
+    : `${started} iniciados · ${finished} finalizados`;
+
+  $('#emptyGuidance').hidden = programs.length > 0;
+  $('#scheduleList').style.display = programs.length ? 'flex' : 'none';
+  if (!programs.length) {
+    $('#scheduleList').innerHTML = '';
+    return;
+  }
+
+  $('#scheduleList').innerHTML = programs.map((p, index) => {
+    const [statusClass, statusText] = programStatus(p);
+    const breakHtml = (p.breaks || []).map((b, bIndex) => {
+      const [bClass, bText] = breakStatus(b);
+      const isSelected = state.selectedBreakId === b.id;
+      const spotHtml = (b.spots || []).map(s => `
+        <div class="spot-row spot-color-${escapeHtml(s.color || 'default')}">
+          <span class="spot-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
+          <span class="spot-client">${escapeHtml(s.client || '—')}</span>
+          <span class="spot-actions">
+            <span class="spot-duration">${durationLabel(s.duration_sec)}</span>
+            ${IS_ADMIN ? `<button class="text-action" data-action="edit-spot" data-id="${s.id}">Editar</button><button class="text-action" data-action="delete-spot" data-id="${s.id}" title="Eliminar spot">Eliminar</button>` : ''}
+          </span>
+        </div>`).join('');
+
+      const enterTime = b.actual_start
+        ? `<span class="break-enter-time" title="Hora exacta en que se presionó ENTER">ENTER: ${escapeHtml(timePartSeconds(b.actual_start))}</span>`
+        : `<span class="break-enter-pending" title="Este corte todavía no tiene registro de entrada">ENTER: PENDIENTE</span>`;
+
+      const breakTools = IS_ADMIN
+        ? `<span class="state-pill ${bClass}">${bText}</span>
+           ${enterTime}
+           <button class="mini-button" data-action="edit-break" data-id="${b.id}">Editar corte</button>
+           <button class="mini-button" data-action="add-spot" data-id="${b.id}">＋ Spot</button>
+           <button class="text-action" data-action="delete-break" data-id="${b.id}" title="Eliminar corte">Eliminar</button>`
+        : `<span class="state-pill ${bClass}">${bText}</span>
+           ${b.actual_start ? enterTime : `<button class="mini-button record" data-action="record-break" data-id="${b.id}">Registrar corte · ENTER</button>`}`;
+
+      return `
+        <div class="break-card ${isSelected ? 'selected' : ''}" ${IS_OPERATOR ? `data-break-card="${b.id}" tabindex="0" role="button" aria-label="Seleccionar ${escapeHtml(b.name)}"` : ''}>
+          <div class="break-top">
+            <div class="break-ident"><span class="break-index">CORTE ${bIndex + 1}</span><span class="break-name">${escapeHtml(b.name)}</span><span class="break-time">HORA DE ENTRADA: ${escapeHtml(b.scheduled_time)}</span></div>
+            <div class="break-tools">${breakTools}</div>
+          </div>
+          <div class="spots-list">${spotHtml || '<div class="spot-row"><span class="spot-name">Sin spots asignados a este corte.</span><span></span><span></span></div>'}</div>
+          ${IS_ADMIN ? `<button class="add-spot" data-action="add-spot" data-id="${b.id}">＋ Agregar spot a este corte</button>` : ''}
+        </div>`;
+    }).join('');
+
+    const programActions = IS_ADMIN
+      ? `<button class="mini-button" data-action="edit-program" data-id="${p.id}">Editar programa</button><button class="mini-button" data-action="add-break" data-id="${p.id}">＋ Corte</button>`
+      : `${!p.actual_start ? `<button class="mini-button record" data-action="program-start" data-id="${p.id}">Registrar entrada</button>` : ''}${p.actual_start && !p.actual_end ? `<button class="mini-button record" data-action="program-end" data-id="${p.id}">Registrar fin</button>` : ''}`;
+
+    return `
+      <article class="program-card">
+        <div class="program-header">
+          <div class="time-block"><strong>${escapeHtml(p.scheduled_start)} – ${escapeHtml(p.scheduled_end)}</strong><small>HORARIO PROGRAMADO</small></div>
+          <div class="program-main"><div class="program-title">${escapeHtml(p.title)}</div><div class="program-meta"><span class="state-pill ${statusClass}">${statusText}</span><span>Inicio real: <b class="${p.actual_start ? 'actual-time' : ''}">${escapeHtml(timePart(p.actual_start))}</b></span><span>Fin real: <b class="${p.actual_end ? 'actual-time' : ''}">${escapeHtml(timePart(p.actual_end))}</b></span></div></div>
+          <div class="program-actions">${programActions}</div>
+        </div>
+        ${breakHtml ? `<div class="breaks-wrap">${breakHtml}</div>` : `<div class="breaks-wrap"><div class="break-card"><span class="spot-name">${IS_ADMIN ? 'Este programa aún no tiene cortes.' : 'Este programa no tiene cortes asignados.'}</span></div></div>`}
+        ${IS_ADMIN ? `<div class="program-footer"><button class="delete-program" data-action="delete-program" data-id="${p.id}">Eliminar programa</button></div>` : ''}
+      </article>`;
+  }).join('');
+}
+
+async function loadDay(silent = false) {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  try {
+    const data = await api(`/api/day?date=${encodeURIComponent(state.date)}`);
+    state.programs = data.programs;
+    if (state.selectedBreakId && !state.programs.some(p => p.breaks.some(b => b.id === state.selectedBreakId))) {
+      state.selectedBreakId = null;
+    }
+    render();
+    if (!silent) $('#serverStatus').textContent = 'Conectado · sincronizado';
+  } catch (error) {
+    $('#serverStatus').textContent = 'Sin conexión';
+    if (!silent) toast(error.message, 'error');
+  } finally {
+    state.refreshing = false;
+  }
+}
+
+async function record(type, id) {
+  if (!IS_OPERATOR) return;
+  try {
+    const result = await api('/api/record', {
+      method: 'POST',
+      body: JSON.stringify({ event_type: type, target_id: id }),
+    });
+    toast(`${result.message} ${timePartSeconds(result.recorded_at)}.`);
+    await loadDay(true);
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function openDialog(id) {
+  const dialog = document.getElementById(id);
+  if (dialog) dialog.showModal();
+}
+function closeDialog(id) {
+  const dialog = document.getElementById(id);
+  if (dialog) dialog.close();
+}
+function fillForm(form, values) {
+  Object.entries(values).forEach(([key, value]) => {
+    if (form.elements[key]) form.elements[key].value = value ?? '';
+  });
+}
+
+// Searchable catalog pickers: the operator/admin selects a real catalog record,
+// while the hidden input keeps the numeric catalog_id expected by Flask.
+const pickerConfig = {
+  program: {
+    input: '#programCatalogSearch', hidden: '#programCatalogId', results: '#programCatalogResults',
+    hint: '#programCatalogHint', wrapper: '#programPicker',
+    items: () => state.catalogs.programs,
+    label: item => item.title,
+    search: item => item.title,
+    empty: 'No se encontraron programas. Revisa el catálogo.'
+  },
+  spot: {
+    input: '#spotCatalogSearch', hidden: '#spotCatalogId', results: '#spotCatalogResults',
+    hint: '#spotCatalogHint', wrapper: '#spotPicker',
+    items: () => state.catalogs.spots,
+    label: item => `${item.name}${item.client ? ` · ${item.client}` : ''} · ${Number(item.duration_sec || 0)} s`,
+    search: item => `${item.name} ${item.client || ''} ${item.duration_sec || ''}`,
+    empty: 'No se encontraron spots. Prueba con el nombre o cliente.'
+  }
+};
+
+function normalizeSearch(value) {
+  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim();
+}
+
+function pickerElements(type) {
+  const config = pickerConfig[type];
+  return {
+    config,
+    input: $(config.input),
+    hidden: $(config.hidden),
+    results: $(config.results),
+    hint: $(config.hint),
+    wrapper: $(config.wrapper)
+  };
+}
+
+function closePicker(type) {
+  const { input, results } = pickerElements(type);
+  if (!input || !results) return;
+  results.hidden = true;
+  input.setAttribute('aria-expanded', 'false');
+}
+
+function renderPickerOptions(type, query = '') {
+  const { config, input, results } = pickerElements(type);
+  if (!input || !results) return;
+  const q = normalizeSearch(query);
+  const matches = config.items().filter(item => !q || normalizeSearch(config.search(item)).includes(q));
+  const visible = matches.slice(0, 40);
+  results.innerHTML = visible.length
+    ? visible.map(item => `<button type="button" class="search-picker-option" role="option" aria-selected="false" data-picker-option="${type}" data-id="${item.id}"><span class="search-picker-option-main">${escapeHtml(config.label(item))}</span>${type === 'spot' && item.client ? `<small>${escapeHtml(item.client)} · ${Number(item.duration_sec || 0)} segundos</small>` : ''}</button>`).join('')
+    : `<div class="search-picker-empty">${escapeHtml(config.items().length ? config.empty : 'Todavía no hay elementos en el catálogo.')}</div>`;
+  results.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  const options = $$('.search-picker-option', results);
+  const selectedId = pickerElements(type).hidden?.value;
+  const activeOption = options.find(option => selectedId && option.dataset.id === selectedId) || options[0];
+  activeOption?.classList.add('active');
+  if (activeOption) activeOption.setAttribute('aria-selected', 'true');
+}
+
+function setCatalogPickerValue(type, id) {
+  const { config, input, hidden, hint } = pickerElements(type);
+  if (!input || !hidden || !hint) return;
+  const item = config.items().find(entry => String(entry.id) === String(id));
+  if (!item) {
+    clearCatalogPicker(type);
+    return;
+  }
+  input.value = config.label(item);
+  hidden.value = String(item.id);
+  input.setCustomValidity('');
+  hint.innerHTML = `<span class="picker-check">✓</span> Seleccionado: <strong>${escapeHtml(config.label(item))}</strong>`;
+  closePicker(type);
+}
+
+function clearCatalogPicker(type) {
+  const { input, hidden, hint } = pickerElements(type);
+  if (!input || !hidden || !hint) return;
+  input.value = '';
+  hidden.value = '';
+  input.setCustomValidity('Selecciona un resultado del catálogo.');
+  hint.textContent = type === 'program'
+    ? 'Escribe para buscar y selecciona un resultado.'
+    : 'Busca por nombre del comercial o cliente.';
+  closePicker(type);
+}
+
+function populateCatalogPickers() {
+  for (const type of Object.keys(pickerConfig)) {
+    const { hidden } = pickerElements(type);
+    if (hidden?.value) setCatalogPickerValue(type, hidden.value);
+  }
+}
+
+function initCatalogPickers() {
+  for (const type of Object.keys(pickerConfig)) {
+    const { config, input, hidden, results, wrapper } = pickerElements(type);
+    if (!input || !hidden || !results || !wrapper) continue;
+    input.setCustomValidity('Selecciona un resultado del catálogo.');
+
+    input.addEventListener('focus', () => {
+      // If a selection exists, highlight the text so typing replaces it.
+      if (hidden.value) input.select();
+      renderPickerOptions(type, hidden.value ? '' : input.value);
+    });
+
+    input.addEventListener('input', () => {
+      hidden.value = '';
+      input.setCustomValidity('Selecciona un resultado del catálogo.');
+      const hint = $(config.hint);
+      hint.textContent = 'Elige uno de los resultados para confirmar la selección.';
+      renderPickerOptions(type, input.value);
+    });
+
+    input.addEventListener('keydown', event => {
+      const options = $$('.search-picker-option', results);
+      const activeIndex = options.findIndex(option => option.classList.contains('active'));
+      if (event.key === 'Escape') {
+        closePicker(type);
+        return;
+      }
+      if (event.key === 'ArrowDown' && !results.hidden && options.length) {
+        event.preventDefault();
+        const next = Math.min(activeIndex + 1, options.length - 1);
+        options.forEach((option, index) => option.classList.toggle('active', index === next));
+        options[next].scrollIntoView({ block: 'nearest' });
+      } else if (event.key === 'ArrowUp' && !results.hidden && options.length) {
+        event.preventDefault();
+        const next = Math.max(activeIndex <= 0 ? 0 : activeIndex - 1, 0);
+        options.forEach((option, index) => option.classList.toggle('active', index === next));
+        options[next].scrollIntoView({ block: 'nearest' });
+      } else if (event.key === 'Enter' && !results.hidden && options.length) {
+        const chosen = options[activeIndex >= 0 ? activeIndex : 0];
+        if (chosen) {
+          event.preventDefault();
+          setCatalogPickerValue(type, chosen.dataset.id);
+        }
+      }
+    });
+
+    // Keep focus in the search input while clicking a dropdown result.
+    results.addEventListener('mousedown', event => {
+      if (event.target.closest('[data-picker-option]')) event.preventDefault();
+    });
+    results.addEventListener('click', event => {
+      const option = event.target.closest('[data-picker-option]');
+      if (!option) return;
+      setCatalogPickerValue(type, option.dataset.id);
+    });
+  }
+
+  document.addEventListener('click', event => {
+    for (const type of Object.keys(pickerConfig)) {
+      const { wrapper } = pickerElements(type);
+      if (wrapper && !wrapper.contains(event.target)) closePicker(type);
+    }
+  });
+}
+
+function renderCatalogs() {
+  const programs = state.catalogs.programs;
+  const spots = state.catalogs.spots;
+  const programQuery = normalizeSearch($('#programCatalogFilter')?.value || '');
+  const spotQuery = normalizeSearch($('#spotCatalogFilter')?.value || '');
+  const visiblePrograms = programs.filter(item => normalizeSearch(item.title).includes(programQuery));
+  const visibleSpots = spots.filter(item => normalizeSearch(`${item.name} ${item.client || ''} ${item.duration_sec || ''}`).includes(spotQuery));
+  $('#programCatalogCount').textContent = programs.length;
+  $('#spotCatalogCount').textContent = spots.length;
+  $('#programCatalogList').innerHTML = visiblePrograms.length ? visiblePrograms.map(item => `
+    <div class="catalog-item"><span class="catalog-item-name">${escapeHtml(item.title)}</span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-program" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-program" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${programs.length ? 'No hay programas que coincidan con la búsqueda.' : 'Todavía no hay programas guardados.'}</div>`;
+  $('#spotCatalogList').innerHTML = visibleSpots.length ? visibleSpots.map(item => `
+    <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.client || 'Sin cliente')} · ${Number(item.duration_sec || 0)} s</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-spot" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-spot" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${spots.length ? 'No hay spots que coincidan con la búsqueda.' : 'Todavía no hay spots guardados.'}</div>`;
+  populateCatalogPickers();
+}
+
+async function loadCatalogs() {
+  if (!IS_ADMIN) return;
+  const data = await api('/api/catalogs');
+  state.catalogs = { programs: data.programs || [], spots: data.spots || [] };
+  renderCatalogs();
+}
+
+function resetCatalogForm(type) {
+  const form = type === 'program' ? $('#programCatalogForm') : $('#spotCatalogForm');
+  form.reset();
+  form.elements.item_id.value = '';
+  if (type === 'spot') form.elements.duration_sec.value = '20';
+  $(`#${type}CatalogSubmit`).textContent = type === 'program' ? 'Agregar programa' : 'Agregar spot';
+}
+
+async function openCatalogManager() {
+  if (!IS_ADMIN) return;
+  try {
+    await loadCatalogs();
+    openDialog('catalogDialog');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+
+function auditActionLabel(action) {
+  const labels = {
+    create: 'Creó', update: 'Modificó', archive: 'Archivó', delete: 'Eliminó',
+    record: 'Registró transmisión', login: 'Inició sesión', logout: 'Cerró sesión',
+    bootstrap_create: 'Creó administrador inicial', bootstrap_reset: 'Restableció administrador inicial'
+  };
+  return labels[action] || action;
+}
+
+function auditEntityLabel(type) {
+  const labels = {
+    user: 'Usuario', program_catalog: 'Programa del catálogo', spot_catalog: 'Spot del catálogo',
+    program: 'Programa de la continuidad', break: 'Corte comercial', spot: 'Spot del corte', session: 'Sesión'
+  };
+  return labels[type] || type;
+}
+
+function auditDateLabel(value) {
+  if (!value) return '—';
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'medium' });
+}
+
+function auditFieldLabel(field) {
+  const labels = {
+    username: 'Usuario', display_name: 'Nombre', role: 'Rol', active: 'Cuenta activa',
+    password_changed: 'Contraseña modificada', password_set: 'Contraseña configurada',
+    title: 'Programa', name: 'Nombre', client: 'Cliente', duration_sec: 'Duración (segundos)',
+    air_date: 'Fecha de transmisión', scheduled_start: 'Inicio programado',
+    scheduled_end: 'Fin programado', scheduled_time: 'Horario deseado',
+    actual_start: 'Hora real de entrada', actual_end: 'Hora real de salida',
+    catalog_id: 'ID de catálogo', program_id: 'ID de programa', break_id: 'ID de corte',
+    program_title: 'Programa relacionado', break_name: 'Corte relacionado',
+    break_count: 'Cantidad de cortes', spot_count: 'Cantidad de spots'
+  };
+  return labels[field] || field;
+}
+
+function auditValueLabel(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'boolean') return value ? 'Sí' : 'No';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
+function auditDetails(entry) {
+  const before = entry.before_json || null;
+  const after = entry.after_json || null;
+  if (!before && !after) return 'Sin detalle adicional';
+  const keys = [...new Set([
+    ...Object.keys(before || {}),
+    ...Object.keys(after || {})
+  ])];
+  const changed = keys.filter(key =>
+    JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key])
+  );
+  if (!changed.length) return 'Evento registrado';
+  return changed.map(key => {
+    const oldValue = before && Object.prototype.hasOwnProperty.call(before, key)
+      ? auditValueLabel(before[key]) : '—';
+    const newValue = after && Object.prototype.hasOwnProperty.call(after, key)
+      ? auditValueLabel(after[key]) : '—';
+    return `${auditFieldLabel(key)}: ${oldValue} → ${newValue}`;
+  }).join('\n');
+}
+
+function renderAuditLog() {
+  const list = $('#auditList');
+  if (!list) return;
+  const query = normalizeSearch($('#auditFilter')?.value || '');
+  const entries = state.auditEntries.filter(entry => {
+    if (!query) return true;
+    const haystack = normalizeSearch([
+      entry.actor_display_name, entry.actor_username, entry.actor_role,
+      entry.action, entry.entity_type, entry.entity_label,
+      auditDetails(entry)
+    ].join(' '));
+    return haystack.includes(query);
+  });
+  const count = $('#auditCount');
+  if (count) count.textContent = `${entries.length} registro(s) mostrado(s) de ${state.auditEntries.length} cargado(s)`;
+  if (!entries.length) {
+    list.innerHTML = '<div class="loading-state">No hay cambios que coincidan con la búsqueda.</div>';
+    return;
+  }
+  list.innerHTML = entries.map(entry => {
+    const role = entry.actor_role === 'admin' ? 'Administrador' : entry.actor_role === 'operator' ? 'Operador' : 'Sistema';
+    const details = auditDetails(entry);
+    return `
+      <article class="audit-row">
+        <div class="audit-row-top">
+          <div class="audit-actor">
+            <strong>${escapeHtml(entry.actor_display_name || entry.actor_username || 'Sistema')}</strong>
+            <span>@${escapeHtml(entry.actor_username || 'sistema')} · ${escapeHtml(role)}</span>
+          </div>
+          <time>${escapeHtml(auditDateLabel(entry.occurred_at))}</time>
+        </div>
+        <div class="audit-row-main">
+          <span class="audit-action">${escapeHtml(auditActionLabel(entry.action))}</span>
+          <strong>${escapeHtml(auditEntityLabel(entry.entity_type))}: ${escapeHtml(entry.entity_label || '—')}</strong>
+          ${entry.entity_id ? `<small>ID ${escapeHtml(entry.entity_id)}</small>` : ''}
+        </div>
+        <details class="audit-details">
+          <summary>Ver detalle del cambio</summary>
+          <pre>${escapeHtml(details)}</pre>
+          ${entry.ip_address ? `<small>IP de origen: ${escapeHtml(entry.ip_address)}</small>` : ''}
+        </details>
+      </article>`;
+  }).join('');
+}
+
+async function loadAuditLog() {
+  if (!IS_ADMIN) return;
+  const list = $('#auditList');
+  if (list) list.innerHTML = '<div class="loading-state">Consultando bitácora…</div>';
+  const data = await api('/api/audit?limit=500');
+  state.auditEntries = data.entries || [];
+  renderAuditLog();
+}
+
+async function openAuditManager() {
+  if (!IS_ADMIN) return;
+  $('#auditFilter').value = '';
+  openDialog('auditDialog');
+  try {
+    await loadAuditLog();
+  } catch (error) {
+    $('#auditList').innerHTML = `<div class="loading-state">${escapeHtml(error.message)}</div>`;
+    toast(error.message, 'error');
+  }
+}
+
+function resetUserForm() {
+  const form = $('#userForm');
+  form.reset();
+  form.elements.item_id.value = '';
+  form.elements.role.value = 'operator';
+  form.elements.active.checked = true;
+  form.elements.password.required = true;
+  $('#userFormTitle').textContent = 'Crear usuario';
+  $('#userPasswordHint').textContent = '(mínimo 10 caracteres)';
+  $('#userSubmit').textContent = 'Crear usuario';
+}
+
+function renderUsers() {
+  const users = state.users;
+  $('#userCount').textContent = users.length;
+  $('#usersList').innerHTML = users.length ? users.map(item => `
+    <article class="user-row ${item.active ? '' : 'inactive'}">
+      <div class="user-row-main">
+        <strong>${escapeHtml(item.display_name)}</strong>
+        <span>@${escapeHtml(item.username)} · ${item.role === 'admin' ? 'Administrador' : 'Operador'}</span>
+        <small>${item.active ? 'Cuenta activa' : 'Cuenta desactivada'}${item.last_login_at ? ` · Último acceso: ${escapeHtml(String(item.last_login_at).replace('T', ' ').slice(0, 16))}` : ' · Sin acceso registrado'}</small>
+      </div>
+      <div class="user-row-actions">
+        <button type="button" class="text-action" data-user-action="edit" data-id="${item.id}">Editar</button>
+        <button type="button" class="text-action ${item.active ? 'danger-action' : ''}" data-user-action="toggle" data-id="${item.id}">${item.active ? 'Desactivar' : 'Reactivar'}</button>
+      </div>
+    </article>`).join('') : '<div class="catalog-empty">Todavía no hay cuentas registradas.</div>';
+}
+
+async function loadUsers() {
+  if (!IS_ADMIN) return;
+  const data = await api('/api/users');
+  state.users = data.users || [];
+  renderUsers();
+}
+
+async function openUsersManager() {
+  if (!IS_ADMIN) return;
+  try {
+    resetUserForm();
+    await loadUsers();
+    openDialog('usersDialog');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+
+$('#airDate').value = state.date;
+$('#airDate').addEventListener('change', () => {
+  state.date = $('#airDate').value || localDate();
+  state.selectedBreakId = null;
+  if ($('#exportBtn')) $('#exportBtn').href = `/api/export.csv?date=${encodeURIComponent(state.date)}`;
+  loadDay();
+});
+if ($('#exportBtn')) $('#exportBtn').href = `/api/export.csv?date=${encodeURIComponent(state.date)}`;
+
+if (IS_OPERATOR) {
+  $('#scheduleList').addEventListener('click', async (event) => {
+    const actionButton = event.target.closest('[data-action]');
+    if (actionButton) {
+      const id = Number(actionButton.dataset.id);
+      const action = actionButton.dataset.action;
+      if (action === 'program-start') return record('program_start', id);
+      if (action === 'program-end') return record('program_end', id);
+      if (action === 'record-break') return record('break_start', id);
+    }
+    const card = event.target.closest('[data-break-card]');
+    if (card) {
+      state.selectedBreakId = Number(card.dataset.breakCard);
+      render();
+    }
+  });
+
+  $('#scheduleList').addEventListener('keydown', (event) => {
+    if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-break-card]')) {
+      const id = Number(event.target.dataset.breakCard);
+      if (state.selectedBreakId !== id) {
+        event.preventDefault();
+        event.stopPropagation();
+        state.selectedBreakId = id;
+        render();
+      }
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (document.querySelector('dialog[open]')) return;
+    const tag = document.activeElement?.tagName?.toLowerCase();
+    if (['input', 'textarea', 'select', 'button', 'a'].includes(tag) || document.activeElement?.isContentEditable) return;
+    if (!state.selectedBreakId) return;
+    const br = getBreak(state.selectedBreakId);
+    if (!br || br.actual_start) return;
+    event.preventDefault();
+    record('break_start', br.id);
+  });
+}
+
+if (IS_ADMIN) {
+  $('#addProgramBtn').addEventListener('click', async () => {
+    const form = $('#programForm');
+    try { await loadCatalogs(); } catch (error) { return toast(error.message, 'error'); }
+    form.reset();
+    form.elements.item_id.value = '';
+    clearCatalogPicker('program');
+    form.elements.scheduled_start.value = '07:00';
+    form.elements.scheduled_end.value = '08:00';
+    $('#programDialogTitle').textContent = 'Agregar programa';
+    openDialog('programDialog');
+  });
+  $('#emptyAddProgramBtn')?.addEventListener('click', () => $('#addProgramBtn').click());
+  $$('[data-close]').forEach(button => button.addEventListener('click', () => closeDialog(button.dataset.close)));
+  $('#catalogsBtn').addEventListener('click', openCatalogManager);
+  $('#programCatalogFilter').addEventListener('input', renderCatalogs);
+  $('#spotCatalogFilter').addEventListener('input', renderCatalogs);
+  $('#usersBtn').addEventListener('click', openUsersManager);
+  $('#auditBtn').addEventListener('click', openAuditManager);
+  $('#auditReload').addEventListener('click', () => loadAuditLog().catch(error => toast(error.message, 'error')));
+  $('#auditFilter').addEventListener('input', renderAuditLog);
+  $('#userFormReset').addEventListener('click', resetUserForm);
+
+  $('#userForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const itemId = form.elements.item_id.value;
+    const password = form.elements.password.value;
+    const payload = {
+      username: form.elements.username.value.trim(),
+      display_name: form.elements.display_name.value.trim(),
+      role: form.elements.role.value,
+      active: form.elements.active.checked,
+      password,
+    };
+    if (!itemId && password.length < 10) {
+      return toast('La contraseña debe tener al menos 10 caracteres.', 'error');
+    }
+    try {
+      await api(itemId ? `/api/users/${itemId}` : '/api/users', {
+        method: itemId ? 'PUT' : 'POST',
+        body: JSON.stringify(payload),
+      });
+      resetUserForm();
+      await loadUsers();
+      toast(itemId ? 'Cuenta actualizada.' : 'Cuenta creada correctamente.');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  });
+
+  $('#usersList').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-user-action]');
+    if (!button) return;
+    const user = state.users.find(item => item.id === Number(button.dataset.id));
+    if (!user) return;
+
+    if (button.dataset.userAction === 'edit') {
+      const form = $('#userForm');
+      fillForm(form, {
+        item_id: user.id,
+        username: user.username,
+        display_name: user.display_name,
+        role: user.role,
+      });
+      form.elements.active.checked = Boolean(user.active);
+      form.elements.password.value = '';
+      form.elements.password.required = false;
+      $('#userFormTitle').textContent = `Editar cuenta: ${user.username}`;
+      $('#userPasswordHint').textContent = '(deja vacío para conservarla)';
+      $('#userSubmit').textContent = 'Guardar cambios';
+      form.elements.username.focus();
+      return;
+    }
+
+    const nextActive = !Boolean(user.active);
+    const actionText = nextActive ? 'reactivar' : 'desactivar';
+    if (!confirm(`¿Deseas ${actionText} la cuenta @${user.username}?`)) return;
+    try {
+      await api(`/api/users/${user.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          username: user.username,
+          display_name: user.display_name,
+          role: user.role,
+          active: nextActive,
+          password: '',
+        }),
+      });
+      await loadUsers();
+      toast(nextActive ? 'Cuenta reactivada.' : 'Cuenta desactivada.');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  });
+  $$('[data-open-catalogs]').forEach(button => button.addEventListener('click', async () => {
+    const currentDialog = button.closest('dialog');
+    if (currentDialog?.open) currentDialog.close();
+    await openCatalogManager();
+  }));
+  $$('[data-reset-catalog]').forEach(button => button.addEventListener('click', () => resetCatalogForm(button.dataset.resetCatalog)));
+
+  $('#programCatalogForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const itemId = form.elements.item_id.value;
+    const payload = { title: form.elements.title.value.trim() };
+    try {
+      await api(itemId ? `/api/catalog/programs/${itemId}` : '/api/catalog/programs', {
+        method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      });
+      resetCatalogForm('program');
+      await loadCatalogs();
+      toast(itemId ? 'Programa del catálogo actualizado.' : 'Programa guardado en el catálogo.');
+    } catch (error) { toast(error.message, 'error'); }
+  });
+
+  $('#spotCatalogForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const itemId = form.elements.item_id.value;
+    const payload = {
+      name: form.elements.name.value.trim(), client: form.elements.client.value.trim(),
+      duration_sec: form.elements.duration_sec.value,
+    };
+    try {
+      await api(itemId ? `/api/catalog/spots/${itemId}` : '/api/catalog/spots', {
+        method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      });
+      resetCatalogForm('spot');
+      await loadCatalogs();
+      toast(itemId ? 'Spot del catálogo actualizado.' : 'Spot guardado en el catálogo.');
+    } catch (error) { toast(error.message, 'error'); }
+  });
+
+  $('#programCatalogList').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-catalog-action]');
+    if (!button) return;
+    const item = state.catalogs.programs.find(entry => entry.id === Number(button.dataset.id));
+    if (!item) return;
+    if (button.dataset.catalogAction === 'edit-program') {
+      const form = $('#programCatalogForm');
+      fillForm(form, { item_id: item.id, title: item.title });
+      $('#programCatalogSubmit').textContent = 'Guardar cambios';
+      form.elements.title.focus();
+      return;
+    }
+    if (confirm(`¿Archivar “${item.title}”? No aparecerá en nuevas continuidades; los registros anteriores se conservan.`)) {
+      try {
+        await api(`/api/catalog/programs/${item.id}`, { method: 'DELETE' });
+        await loadCatalogs();
+        toast('Programa archivado.');
+      } catch (error) { toast(error.message, 'error'); }
+    }
+  });
+
+  $('#spotCatalogList').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-catalog-action]');
+    if (!button) return;
+    const item = state.catalogs.spots.find(entry => entry.id === Number(button.dataset.id));
+    if (!item) return;
+    if (button.dataset.catalogAction === 'edit-spot') {
+      const form = $('#spotCatalogForm');
+      fillForm(form, { item_id: item.id, name: item.name, client: item.client, duration_sec: item.duration_sec });
+      $('#spotCatalogSubmit').textContent = 'Guardar cambios';
+      form.elements.name.focus();
+      return;
+    }
+    if (confirm(`¿Archivar “${item.name}”? No aparecerá en nuevos cortes; los registros anteriores se conservan.`)) {
+      try {
+        await api(`/api/catalog/spots/${item.id}`, { method: 'DELETE' });
+        await loadCatalogs();
+        toast('Spot archivado.');
+      } catch (error) { toast(error.message, 'error'); }
+    }
+  });
+
+  $('#programForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const itemId = form.get('item_id');
+    const payload = {
+      catalog_id: form.get('catalog_id'),
+      scheduled_start: form.get('scheduled_start'),
+      scheduled_end: form.get('scheduled_end'),
+      air_date: state.date,
+    };
+    try {
+      await api(itemId ? `/api/programs/${itemId}` : '/api/programs', {
+        method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      });
+      closeDialog('programDialog');
+      toast(itemId ? 'Programa actualizado.' : 'Programa agregado a la continuidad.');
+      await loadDay(true);
+    } catch (error) { toast(error.message, 'error'); }
+  });
+
+  $('#breakForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const itemId = form.get('item_id');
+    const payload = { program_id: form.get('program_id'), name: form.get('name'), scheduled_time: form.get('scheduled_time') };
+    try {
+      await api(itemId ? `/api/breaks/${itemId}` : '/api/breaks', {
+        method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      });
+      closeDialog('breakDialog');
+      toast(itemId ? 'Corte actualizado.' : 'Corte agregado al programa.');
+      await loadDay(true);
+    } catch (error) { toast(error.message, 'error'); }
+  });
+
+  $('#spotForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const itemId = form.get('item_id');
+    const payload = {
+      break_id: form.get('break_id'), catalog_id: form.get('catalog_id'),
+      color: form.get('color') || 'default',
+    };
+    try {
+      await api(itemId ? `/api/spots/${itemId}` : '/api/spots', {
+        method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      });
+      closeDialog('spotDialog');
+      toast(itemId ? 'Spot actualizado.' : 'Spot agregado al corte.');
+      await loadDay(true);
+    } catch (error) { toast(error.message, 'error'); }
+  });
+
+  $('#scheduleList').addEventListener('click', async (event) => {
+    const actionButton = event.target.closest('[data-action]');
+    if (!actionButton) return;
+    const id = Number(actionButton.dataset.id);
+    const action = actionButton.dataset.action;
+
+    if (action === 'edit-program') {
+      const item = getProgram(id);
+      if (!item) return;
+      const form = $('#programForm');
+      try { await loadCatalogs(); } catch (error) { return toast(error.message, 'error'); }
+      fillForm(form, { item_id: item.id, catalog_id: item.catalog_id, scheduled_start: item.scheduled_start, scheduled_end: item.scheduled_end });
+      setCatalogPickerValue('program', item.catalog_id);
+      $('#programDialogTitle').textContent = 'Editar programa';
+      openDialog('programDialog');
+      return;
+    }
+    if (action === 'add-break' || action === 'edit-break') {
+      const item = action === 'edit-break' ? getBreak(id) : null;
+      const form = $('#breakForm');
+      form.reset();
+      fillForm(form, item
+        ? { item_id: item.id, program_id: '', name: item.name, scheduled_time: item.scheduled_time }
+        : { item_id: '', program_id: id, name: 'Corte comercial', scheduled_time: '' });
+      $('#breakDialogTitle').textContent = item ? 'Editar corte' : 'Agregar corte';
+      openDialog('breakDialog');
+      return;
+    }
+    if (action === 'add-spot' || action === 'edit-spot') {
+      const item = action === 'edit-spot' ? getSpot(id) : null;
+      const form = $('#spotForm');
+      try { await loadCatalogs(); } catch (error) { return toast(error.message, 'error'); }
+      form.reset();
+      fillForm(form, item
+        ? { item_id: item.id, break_id: '', catalog_id: item.catalog_id, color: item.color || 'default' }
+        : { item_id: '', break_id: id, catalog_id: '', color: 'default' });
+      if (item) setCatalogPickerValue('spot', item.catalog_id);
+      else clearCatalogPicker('spot');
+      $('#spotDialogTitle').textContent = item ? 'Editar spot' : 'Agregar spot';
+      openDialog('spotDialog');
+      return;
+    }
+    if (action.startsWith('delete-')) {
+      const type = action.slice(7);
+      const label = type === 'program' ? 'programa y sus cortes/spots' : type === 'break' ? 'corte y sus spots' : 'spot';
+      if (!confirm(`¿Eliminar este ${label}? Esta acción no se puede deshacer.`)) return;
+      try {
+        const endpoint = type === 'program' ? 'programs' : type === 'break' ? 'breaks' : 'spots';
+        await api(`/api/${endpoint}/${id}`, { method: 'DELETE' });
+        toast('Elemento eliminado.');
+        await loadDay(true);
+      } catch (error) { toast(error.message, 'error'); }
+    }
+  });
+}
+
+async function checkServer() {
+  try {
+    await api('/api/status');
+    $('#serverStatus').textContent = 'Conectado · sincronizado';
+  } catch {
+    $('#serverStatus').textContent = 'Sin conexión';
+  }
+}
+
+if (IS_ADMIN) initCatalogPickers();
+loadDay();
+if (IS_ADMIN) loadCatalogs().catch(error => toast(error.message, 'error'));
+checkServer();
+setInterval(() => loadDay(true), 5000);
+setInterval(checkServer, 15000);
