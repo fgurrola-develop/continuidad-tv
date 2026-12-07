@@ -268,6 +268,20 @@ function setCatalogPickerValue(type, id) {
   input.setCustomValidity('');
   hint.innerHTML = `<span class="picker-check">✓</span> Seleccionado: <strong>${escapeHtml(config.label(item))}</strong>`;
   closePicker(type);
+  if (type === 'program' && $('#programDialog')?.open && !$('#programForm')?.elements.item_id.value) {
+    const times = Array.isArray(item.break_template) ? item.break_template : [];
+    $('#programBreakCount').value = String(times.length);
+    renderProgramBreakTimes(times.length, times);
+    const updateChoice = $('#saveProgramBreakTemplate');
+    if (updateChoice) {
+      updateChoice.checked = times.length === 0;
+      updateChoice.closest('label').hidden = times.length === 0;
+    }
+    const note = $('#programBreakTemplateNote');
+    if (note) note.textContent = times.length
+      ? 'Se cargó la plantilla habitual. Puedes ajustar estas horas para este día sin modificarla.'
+      : 'Este programa aún no tiene plantilla; se guardará con los cortes de esta primera programación.';
+  }
 }
 
 function clearCatalogPicker(type) {
@@ -828,6 +842,7 @@ if (IS_ADMIN) {
       scheduled_end: form.get('scheduled_end'),
       air_date: state.date,
       breaks,
+      save_break_template: $('#saveProgramBreakTemplate')?.checked || false,
     };
     try {
       await api(itemId ? `/api/programs/${itemId}` : '/api/programs', {
