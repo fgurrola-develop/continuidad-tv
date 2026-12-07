@@ -106,8 +106,12 @@
         <label class="break-count-label">¿Cuántos cortes comerciales necesitas?
           <input id="programBreakCount" name="break_count" type="number" min="0" max="30" step="1" value="0" inputmode="numeric">
         </label>
-        <p class="form-help">Indica la cantidad y después captura la hora deseada de entrada de cada corte.</p>
-        <div id="programBreakTimes" class="program-break-times"></div>
+        <p class="form-help" id="programBreakTemplateNote">Selecciona un programa para cargar su plantilla de cortes, si ya existe.</p>
+         <label class="program-template-update" hidden>
+           <input type="checkbox" id="saveProgramBreakTemplate">
+           Actualizar la plantilla habitual de este programa con estos cortes y horarios
+         </label>
+         <div id="programBreakTimes" class="program-break-times"></div>
       </section>
       <div class="modal-actions"><button type="button" class="secondary-button" data-close="programDialog">Cancelar</button><button class="primary-button" type="submit">Guardar programa</button></div>
     </form>
