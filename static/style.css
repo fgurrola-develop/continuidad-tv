@@ -306,3 +306,65 @@ body, .app-shell, .main-content {
 .spot-row.spot-color-red { background: #ffdede; border-left-color: #d94b4b !important; }
 .spot-row.spot-color-purple { background: #e9ddff; border-left-color: #8957c7 !important; }
 .spot-row.spot-color-default { background: #f7f9fc; border-left-color: transparent !important; }
+
+
+/* V3.10: configuración de varios cortes al crear un programa */
+.program-break-setup {
+  margin-top: 16px;
+  padding: 15px;
+  border: 1px solid #e2e9f2;
+  border-radius: 10px;
+  background: #f8faff;
+}
+.program-break-setup[hidden] { display: none !important; }
+.program-break-setup .break-count-label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #33445b;
+  font-size: 11px;
+  font-weight: 800;
+}
+.program-break-setup .break-count-label input {
+  box-sizing: border-box;
+  width: 120px;
+  height: 39px;
+  padding: 0 10px;
+  border: 1px solid #d6e0ec;
+  border-radius: 7px;
+  background: #fff;
+  color: #26384f;
+  font: 700 14px "DM Sans", sans-serif;
+}
+.program-break-times {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.program-break-time-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid #e7edf5;
+  border-radius: 8px;
+  background: #fff;
+  color: #526176;
+  font-size: 10px;
+  font-weight: 700;
+}
+.program-break-time-field input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 37px;
+  padding: 0 9px;
+  border: 1px solid #dce4ee;
+  border-radius: 6px;
+  color: #26384f;
+  font: 600 12px "DM Sans", sans-serif;
+}
+@media(max-width:600px) {
+  .program-break-times { grid-template-columns: 1fr; }
+  .program-break-setup { padding: 12px; }
+}
