@@ -1,47 +1,138 @@
 # Sistema de continuidad de televisión
 
-Aplicación web para administrar la continuidad diaria de programación televisiva, cortes comerciales y spots.
+Aplicación web para organizar la continuidad diaria de un canal de televisión: programas, cortes comerciales y spots, con registro de horas reales de operación.
 
-## Versión de referencia
+## Versión actual
 
-La versión más reciente disponible en los archivos de trabajo es la **3.9**, que incorpora validación para impedir que dos programas se traslapen en el horario.
+**3.11 — Plantillas de cortes por programa**
 
-## Historial de versiones disponibles
+### Funcionalidades
 
-| Versión | Cambios |
+- Programación diaria de programas con hora de inicio y fin.
+- Cortes comerciales asociados a cada programa, con horario deseado y registro de hora real.
+- Catálogo de programas y spots para reutilizar elementos mediante búsqueda.
+- Definición de la cantidad de cortes al crear una programación y captura del horario deseado de cada corte.
+- **Plantillas de cortes por programa:** la primera programación guarda automáticamente la cantidad de cortes y sus horarios habituales. Al volver a seleccionar el programa, el sistema carga esa plantilla.
+- Los cambios puntuales de una fecha no modifican la plantilla habitual. El administrador puede marcar la opción para actualizarla cuando cambie la estructura normal del programa.
+- Colores de fondo para identificar spots especiales.
+- Validación para evitar que los horarios de dos programas se traslapen.
+- Usuarios con roles de administrador y operador.
+- Registro de eventos de operación y bitácora de cambios con el usuario responsable.
+
+## Historial de versiones
+
+| Versión | Cambios principales |
 |---|---|
-| 3.7 | Colores para identificar spots especiales |
-| 3.8 | El color seleccionado ocupa todo el fondo del spot |
-| 3.9 | Validación de horarios para impedir traslapes entre programas |
+| 3.6 | Bitácora de auditoría de cambios y eventos. |
+| 3.7 | Colores para identificar spots especiales. |
+| 3.8 | El color seleccionado ocupa el fondo completo del spot. |
+| 3.9 | Validación de horarios para impedir traslapes entre programas. |
+| 3.10 | Al crear un programa se indica la cantidad de cortes y el horario deseado de cada uno. |
+| 3.11 | Plantillas reutilizables de cortes y horarios por programa. |
 
-La versión 3.6 se menciona en el historial del proyecto, pero su archivo ZIP no está disponible en los archivos de trabajo actuales. No se incluye una copia reconstruida para evitar presentar código no verificado como original.
+## Tecnologías
 
-## Estructura de la aplicación
+- Python 3
+- Flask
+- SQLite
+- Waitress
+- HTML, CSS y JavaScript
 
-- `app.py`: aplicación Flask y lógica del servidor.
-- `templates/`: páginas HTML.
-- `static/`: JavaScript y CSS.
+## Estructura del proyecto
+
+- `app.py`: servidor Flask, API, autenticación y acceso a la base de datos.
+- `templates/`: vistas HTML.
+- `static/app.js`: interacción del lado del navegador.
+- `static/style.css`: estilos de la interfaz.
 - `requirements.txt`: dependencias de Python.
-- `run_linux.sh` y `run_windows.bat`: scripts de inicio.
+- `run_linux.sh`: inicio en Linux.
+- `run_windows.bat`: inicio en Windows.
 
-## Ejecución
+## Instalación y ejecución
 
-### Windows
+### Requisitos
 
-1. Instalar Python 3.
-2. Abrir una terminal en la carpeta del proyecto.
-3. Instalar dependencias: `pip install -r requirements.txt`.
-4. Ejecutar `run_windows.bat`.
+- Python 3 instalado.
+- Acceso a una terminal.
+- Puerto TCP 5000 disponible (o ajustar la configuración de ejecución).
 
 ### Linux
 
-1. Instalar Python 3.
-2. Abrir una terminal en la carpeta del proyecto.
-3. Instalar dependencias: `pip install -r requirements.txt`.
-4. Dar permiso y ejecutar: `chmod +x run_linux.sh && ./run_linux.sh`.
+Desde la carpeta del proyecto:
 
-Consulta las instrucciones completas de instalación y operación antes de poner el sistema en producción.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
-## Datos y seguridad
+Configura antes de iniciar las credenciales iniciales y la clave secreta. Puedes definirlas en la terminal:
 
-No subir al repositorio bases de datos reales, archivos `.env`, contraseñas, respaldos ni información personal de operadores. El repositorio debe contener código y documentación, no datos de producción.
+```bash
+export CONTINUIDAD_ADMIN_USER="admin"
+export CONTINUIDAD_ADMIN_PASSWORD="CAMBIA-POR-UNA-CONTRASENA-SEGURA"
+export CONTINUIDAD_SECRET_KEY="CAMBIA-POR-UNA-CLAVE-ALEATORIA-LARGA"
+```
+
+Después inicia la aplicación:
+
+```bash
+chmod +x run_linux.sh
+./run_linux.sh
+```
+
+El servidor Waitress escucha en el puerto 5000. Desde el mismo equipo abre:
+
+`http://127.0.0.1:5000`
+
+Desde otra computadora de la red local, utiliza la dirección IP del servidor:
+
+`http://IP-DEL-SERVIDOR:5000`
+
+Asegúrate de permitir el puerto en el firewall solo para las redes que deban acceder.
+
+### Windows
+
+1. Instala Python 3.
+2. Abre la carpeta del proyecto.
+3. Antes de ejecutar, edita `run_windows.bat` y cambia la contraseña inicial y la clave secreta por valores seguros.
+4. Ejecuta `run_windows.bat`.
+5. Abre `http://127.0.0.1:5000`.
+
+## Base de datos
+
+La base de datos SQLite se crea automáticamente en:
+
+`data/continuidad.db`
+
+La aplicación ejecuta migraciones aditivas al iniciar para incorporar columnas nuevas a bases de datos existentes, incluida la columna utilizada para guardar las plantillas de cortes. Aun así, **haz un respaldo antes de actualizar una instalación en producción**.
+
+No elimines ni reemplaces la base de datos para instalar una versión nueva: contiene los usuarios, catálogos, programaciones y registros de operación.
+
+## Plantillas de cortes
+
+1. En el formulario de programación, selecciona un programa del catálogo.
+2. Si el programa ya tiene plantilla, se cargarán sus cortes y horarios habituales.
+3. Puedes ajustar las horas para la fecha que estás programando; esos cambios no alteran la plantilla.
+4. Para cambiar la estructura que se utilizará habitualmente, marca **Actualizar la plantilla habitual de este programa** antes de guardar.
+5. Si el programa todavía no tiene plantilla, la primera programación guardará automáticamente los cortes y horarios definidos.
+
+La plantilla guarda la cantidad de cortes y sus horarios deseados. Los spots de cada corte se administran en la programación correspondiente.
+
+## Seguridad y operación
+
+- Cambia las credenciales de ejemplo antes de exponer el sistema a otros equipos.
+- Utiliza una `CONTINUIDAD_SECRET_KEY` larga, aleatoria y privada.
+- Las contraseñas de usuarios se almacenan mediante hash; no guardes contraseñas en texto plano.
+- No publiques la base de datos real, archivos de configuración con secretos, respaldos ni datos personales en GitHub.
+- Configura respaldos periódicos de `data/continuidad.db` y conserva al menos una copia fuera del servidor.
+- Para producción, utiliza un servicio administrado por systemd y restringe el acceso de red según las necesidades del canal.
+
+## Dependencias
+
+Instala o actualiza las dependencias con:
+
+```bash
+pip install -r requirements.txt
+```
+
