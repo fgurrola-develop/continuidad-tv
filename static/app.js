@@ -180,6 +180,19 @@ function fillForm(form, values) {
   });
 }
 
+function renderProgramBreakTimes(count, existingTimes = []) {
+  const container = $('#programBreakTimes');
+  if (!container) return;
+  const safeCount = Math.max(0, Math.min(30, Number.parseInt(count, 10) || 0));
+  container.innerHTML = Array.from({ length: safeCount }, (_, index) => {
+    const value = existingTimes[index] || '';
+    return `<label class="program-break-time-field">
+      <span>Corte ${index + 1} · Hora deseada</span>
+      <input type="time" name="break_time_${index + 1}" value="${escapeHtml(value)}" required>
+    </label>`;
+  }).join('');
+}
+
 // Searchable catalog pickers: the operator/admin selects a real catalog record,
 // while the hidden input keeps the numeric catalog_id expected by Flask.
 const pickerConfig = {
@@ -623,6 +636,9 @@ if (IS_ADMIN) {
     clearCatalogPicker('program');
     form.elements.scheduled_start.value = '07:00';
     form.elements.scheduled_end.value = '08:00';
+    $('#programBreakSetup').hidden = false;
+    $('#programBreakCount').value = '0';
+    renderProgramBreakTimes(0);
     $('#programDialogTitle').textContent = 'Agregar programa';
     openDialog('programDialog');
   });
@@ -791,22 +807,34 @@ if (IS_ADMIN) {
     }
   });
 
+  $('#programBreakCount').addEventListener('input', event => {
+    const count = Math.max(0, Math.min(30, Number.parseInt(event.target.value, 10) || 0));
+    if (event.target.value !== '' && Number(event.target.value) > 30) event.target.value = '30';
+    if (Number(event.target.value) < 0) event.target.value = '0';
+    renderProgramBreakTimes(count);
+  });
+
   $('#programForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const itemId = form.get('item_id');
+    const breakCount = Math.max(0, Math.min(30, Number.parseInt($('#programBreakCount').value, 10) || 0));
+    const breaks = Array.from({ length: breakCount }, (_, index) => ({
+      scheduled_time: form.get(`break_time_${index + 1}`),
+    }));
     const payload = {
       catalog_id: form.get('catalog_id'),
       scheduled_start: form.get('scheduled_start'),
       scheduled_end: form.get('scheduled_end'),
       air_date: state.date,
+      breaks,
     };
     try {
       await api(itemId ? `/api/programs/${itemId}` : '/api/programs', {
         method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
       });
       closeDialog('programDialog');
-      toast(itemId ? 'Programa actualizado.' : 'Programa agregado a la continuidad.');
+      toast(itemId ? 'Programa actualizado.' : `Programa agregado con ${breakCount} corte(s).`);
       await loadDay(true);
     } catch (error) { toast(error.message, 'error'); }
   });
@@ -856,6 +884,7 @@ if (IS_ADMIN) {
       const form = $('#programForm');
       try { await loadCatalogs(); } catch (error) { return toast(error.message, 'error'); }
       fillForm(form, { item_id: item.id, catalog_id: item.catalog_id, scheduled_start: item.scheduled_start, scheduled_end: item.scheduled_end });
+      $('#programBreakSetup').hidden = true;
       setCatalogPickerValue('program', item.catalog_id);
       $('#programDialogTitle').textContent = 'Editar programa';
       openDialog('programDialog');
