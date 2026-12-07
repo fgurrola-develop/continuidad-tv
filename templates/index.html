@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.6">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.10">
 </head>
 <body data-view="{{ view }}">
   <div class="app-shell">
@@ -102,6 +102,13 @@
       </label>
       <p class="form-help">Los programas se dan de alta una sola vez en <button type="button" class="inline-link" data-open-catalogs>Catálogos</button>. Aquí solo eliges cuál va en la continuidad.</p>
       <div class="form-row"><label>Inicio programado<input name="scheduled_start" type="time" required value="07:00"></label><label>Fin programado<input name="scheduled_end" type="time" required value="08:00"></label></div>
+      <section class="program-break-setup" id="programBreakSetup">
+        <label class="break-count-label">¿Cuántos cortes comerciales necesitas?
+          <input id="programBreakCount" name="break_count" type="number" min="0" max="30" step="1" value="0" inputmode="numeric">
+        </label>
+        <p class="form-help">Indica la cantidad y después captura la hora deseada de entrada de cada corte.</p>
+        <div id="programBreakTimes" class="program-break-times"></div>
+      </section>
       <div class="modal-actions"><button type="button" class="secondary-button" data-close="programDialog">Cancelar</button><button class="primary-button" type="submit">Guardar programa</button></div>
     </form>
   </dialog>
