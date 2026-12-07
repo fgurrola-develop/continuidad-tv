@@ -766,6 +766,13 @@ def create_program():
         catalog_id = int(data.get("catalog_id"))
         start = valid_time(data.get("scheduled_start", ""), "hora de inicio")
         end = valid_time(data.get("scheduled_end", ""), "hora de término")
+        raw_breaks = data.get("breaks", [])
+        if not isinstance(raw_breaks, list) or len(raw_breaks) > 30:
+            raise ValueError("La cantidad de cortes debe estar entre 0 y 30.")
+        break_times = [valid_time(item.get("scheduled_time", ""), f"hora deseada del corte {index + 1}")
+                       for index, item in enumerate(raw_breaks) if isinstance(item, dict)]
+        if len(break_times) != len(raw_breaks):
+            raise ValueError("La lista de cortes contiene datos no válidos.")
         with db_session() as db:
             catalog_item = db.execute(
                 "SELECT title FROM program_catalog WHERE id = ? AND active = 1", (catalog_id,)
@@ -785,10 +792,21 @@ def create_program():
                 "INSERT INTO programs (air_date, title, scheduled_start, scheduled_end, sort_order, created_at, catalog_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (air_date, title, start, end, order, timestamp_now(), catalog_id),
             )
+            created_breaks = []
+            for index, scheduled_time in enumerate(break_times, start=1):
+                break_name = f"Corte comercial {index}"
+                break_cur = db.execute(
+                    "INSERT INTO breaks (program_id, name, scheduled_time, sort_order, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (cur.lastrowid, break_name, scheduled_time, index, timestamp_now()),
+                )
+                created_breaks.append({"id": break_cur.lastrowid, "name": break_name, "scheduled_time": scheduled_time})
+                audit_action(db, "create", "break", break_cur.lastrowid, break_name,
+                             after={"program_id": cur.lastrowid, "program": title, "air_date": air_date,
+                                    "name": break_name, "scheduled_time": scheduled_time})
             audit_action(db, "create", "program", cur.lastrowid, title,
                          after={"air_date": air_date, "title": title, "scheduled_start": start,
-                                "scheduled_end": end, "catalog_id": catalog_id})
-            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+                                "scheduled_end": end, "catalog_id": catalog_id, "break_count": len(created_breaks)})
+            return jsonify({"ok": True, "id": cur.lastrowid, "breaks": created_breaks}), 201
     except (ValueError, TypeError) as exc:
         return api_error(str(exc) or "Selecciona un programa del catálogo.")
 
