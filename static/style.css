@@ -368,3 +368,22 @@ body, .app-shell, .main-content {
   .program-break-times { grid-template-columns: 1fr; }
   .program-break-setup { padding: 12px; }
 }
+
+
+/* V3.11: opciones para guardar y reutilizar la plantilla de cortes */
+.program-template-update {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 10px;
+  padding: 11px 12px;
+  border: 1px solid #cbdcf4;
+  border-radius: 8px;
+  background: #eef5ff;
+  color: #31557f;
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 700;
+}
+.program-template-update[hidden] { display: none !important; }
+.program-template-update input { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; accent-color: #3478e5; }
