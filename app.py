@@ -126,7 +126,8 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 title TEXT NOT NULL COLLATE NOCASE UNIQUE,
                 active INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                break_template TEXT NOT NULL DEFAULT '[]'
             );
             CREATE TABLE IF NOT EXISTS spot_catalog (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -155,6 +156,9 @@ def init_db() -> None:
             """
         )
         # Safe, additive migrations for databases created by earlier versions.
+        catalog_columns = {row[1] for row in db.execute("PRAGMA table_info(program_catalog)").fetchall()}
+        if "break_template" not in catalog_columns:
+            db.execute("ALTER TABLE program_catalog ADD COLUMN break_template TEXT NOT NULL DEFAULT '[]'")
         event_columns = {row[1] for row in db.execute("PRAGMA table_info(event_log)").fetchall()}
         if "user_id" not in event_columns:
             db.execute("ALTER TABLE event_log ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
@@ -613,12 +617,20 @@ def get_catalogs():
         return denied
     with db_session() as db:
         programs = db.execute(
-            "SELECT id, title FROM program_catalog WHERE active = 1 ORDER BY title COLLATE NOCASE"
+            "SELECT id, title, break_template FROM program_catalog WHERE active = 1 ORDER BY title COLLATE NOCASE"
         ).fetchall()
+        program_items = []
+        for row in programs:
+            item = dict(row)
+            try:
+                item["break_template"] = json.loads(item.get("break_template") or "[]")
+            except (TypeError, json.JSONDecodeError):
+                item["break_template"] = []
+            program_items.append(item)
         spots = db.execute(
             "SELECT id, name, client, duration_sec FROM spot_catalog WHERE active = 1 ORDER BY name COLLATE NOCASE, id"
         ).fetchall()
-    return jsonify({"ok": True, "programs": [dict(row) for row in programs], "spots": [dict(row) for row in spots]})
+    return jsonify({"ok": True, "programs": program_items, "spots": [dict(row) for row in spots]})
 
 
 @app.post("/api/catalog/programs")
@@ -775,7 +787,7 @@ def create_program():
             raise ValueError("La lista de cortes contiene datos no válidos.")
         with db_session() as db:
             catalog_item = db.execute(
-                "SELECT title FROM program_catalog WHERE id = ? AND active = 1", (catalog_id,)
+                "SELECT id, title, break_template FROM program_catalog WHERE id = ? AND active = 1", (catalog_id,)
             ).fetchone()
             if not catalog_item:
                 return api_error("Selecciona un programa válido del catálogo.")
@@ -803,10 +815,25 @@ def create_program():
                 audit_action(db, "create", "break", break_cur.lastrowid, break_name,
                              after={"program_id": cur.lastrowid, "program": title, "air_date": air_date,
                                     "name": break_name, "scheduled_time": scheduled_time})
+            # La primera continuidad establece la plantilla; después solo cambia si se solicita.
+            try:
+                saved_template = json.loads(catalog_item["break_template"] or "[]")
+            except (TypeError, json.JSONDecodeError):
+                saved_template = []
+            save_template = bool(data.get("save_break_template")) or not saved_template
+            if save_template:
+                new_template = json.dumps(break_times, ensure_ascii=False)
+                if new_template != (catalog_item["break_template"] or "[]"):
+                    db.execute("UPDATE program_catalog SET break_template = ? WHERE id = ?",
+                               (new_template, catalog_id))
+                    audit_action(db, "update_template", "program_catalog", catalog_id, title,
+                                 before={"break_template": saved_template},
+                                 after={"break_template": break_times})
             audit_action(db, "create", "program", cur.lastrowid, title,
                          after={"air_date": air_date, "title": title, "scheduled_start": start,
                                 "scheduled_end": end, "catalog_id": catalog_id, "break_count": len(created_breaks)})
-            return jsonify({"ok": True, "id": cur.lastrowid, "breaks": created_breaks}), 201
+            return jsonify({"ok": True, "id": cur.lastrowid, "breaks": created_breaks,
+                            "template_saved": save_template}), 201
     except (ValueError, TypeError) as exc:
         return api_error(str(exc) or "Selecciona un programa del catálogo.")
 
