@@ -1042,9 +1042,20 @@ def record_event():
             if row[column]:
                 db.rollback()
                 return api_error(f"Este registro ya tiene hora real: {row[column]}.", 409)
-            if event_type == "program_end" and not row["actual_start"]:
-                db.rollback()
-                return api_error("Primero registra la entrada del programa.", 409)
+            if event_type == "program_end":
+                if not row["actual_start"]:
+                    db.rollback()
+                    return api_error("Primero registra la entrada del programa.", 409)
+                pending_breaks = db.execute(
+                    "SELECT COUNT(*) FROM breaks WHERE program_id = ? AND actual_start IS NULL",
+                    (target_id,),
+                ).fetchone()[0]
+                if pending_breaks:
+                    db.rollback()
+                    return api_error(
+                        f"No puedes finalizar el programa: todavía faltan {pending_breaks} corte(s) por registrar.",
+                        409,
+                    )
             db.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (now, target_id))
             db.execute(
                 "INSERT INTO event_log (event_type, target_id, occurred_at, operator, detail, user_id) VALUES (?, ?, ?, ?, ?, ?)",
