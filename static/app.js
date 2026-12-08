@@ -116,9 +116,10 @@ function render() {
         </div>`;
     }).join('');
 
+    const allBreaksRecorded = (p.breaks || []).every(item => Boolean(item.actual_start));
     const programActions = IS_ADMIN
       ? `<button class="mini-button" data-action="edit-program" data-id="${p.id}">Editar programa</button><button class="mini-button" data-action="add-break" data-id="${p.id}">＋ Corte</button>`
-      : `${!p.actual_start ? `<button class="mini-button record" data-action="program-start" data-id="${p.id}">Registrar entrada</button>` : ''}${p.actual_start && !p.actual_end ? `<button class="mini-button record" data-action="program-end" data-id="${p.id}">Registrar fin</button>` : ''}`;
+      : `${!p.actual_start ? `<button class="mini-button record" data-action="program-start" data-id="${p.id}">Registrar entrada</button>` : ''}${p.actual_start && !p.actual_end && allBreaksRecorded ? `<button class="mini-button record program-finish" data-action="program-end" data-id="${p.id}">FIN DEL PROGRAMA · ENTER</button>` : ''}`;
 
     return `
       <article class="program-card">
@@ -633,11 +634,27 @@ if (IS_OPERATOR) {
     if (document.querySelector('dialog[open]')) return;
     const tag = document.activeElement?.tagName?.toLowerCase();
     if (['input', 'textarea', 'select', 'button', 'a'].includes(tag) || document.activeElement?.isContentEditable) return;
-    if (!state.selectedBreakId) return;
-    const br = getBreak(state.selectedBreakId);
-    if (!br || br.actual_start) return;
-    event.preventDefault();
-    record('break_start', br.id);
+    if (state.selectedBreakId) {
+      const br = getBreak(state.selectedBreakId);
+      if (br && !br.actual_start) {
+        event.preventDefault();
+        record('break_start', br.id);
+        return;
+      }
+    }
+    // Después de registrar el último corte, el siguiente ENTER finaliza el programa.
+    const selectedProgram = state.programs.find(program =>
+      (program.breaks || []).some(item => item.id === state.selectedBreakId)
+    );
+    const eligible = [selectedProgram, ...state.programs].filter((program, index, list) =>
+      program && list.findIndex(item => item?.id === program.id) === index &&
+      program.actual_start && !program.actual_end &&
+      (program.breaks || []).every(item => Boolean(item.actual_start))
+    );
+    if (eligible.length) {
+      event.preventDefault();
+      record('program_end', eligible[0].id);
+    }
   });
 }
 
