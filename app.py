@@ -771,7 +771,7 @@ def archive_spot_catalog_item(item_id: int):
     if denied:
         return denied
     with db_session() as db:
-        target = db.execute("SELECT id, name, client, duration_sec, active FROM spot_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+        target = db.execute("SELECT id, name, client, client_type, duration_sec, active FROM spot_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
         if not target:
             return api_error("No se encontró el spot del catálogo.", 404)
         before = row_snapshot(target, ("name", "client", "duration_sec", "active"))
@@ -1000,7 +1000,7 @@ def update_spot(item_id: int):
             return api_error("El color seleccionado no es válido.")
         with db_session() as db:
             catalog_item = db.execute(
-                "SELECT name, client, duration_sec FROM spot_catalog WHERE id = ? AND active = 1", (catalog_id,)
+                "SELECT name, client, client_type, duration_sec FROM spot_catalog WHERE id = ? AND active = 1", (catalog_id,)
             ).fetchone()
             if not catalog_item:
                 return api_error("Selecciona un spot válido del catálogo.")
@@ -1013,7 +1013,7 @@ def update_spot(item_id: int):
             if not target:
                 return api_error("No se encontró el spot.", 404)
             before = row_snapshot(target, ("break_id", "name", "client", "client_type", "duration_sec", "catalog_id", "color", "break_name", "program_title", "air_date"))
-            after = {**before, "name": catalog_item["name"], "client": catalog_item["client"],
+            after = {**before, "name": catalog_item["name"], "client": catalog_item["client"], "client_type": catalog_item["client_type"],
                      "duration_sec": catalog_item["duration_sec"], "catalog_id": catalog_id, "color": color}
             db.execute(
                 "UPDATE spots SET name = ?, client = ?, client_type = ?, duration_sec = ?, catalog_id = ?, color = ? WHERE id = ?",
