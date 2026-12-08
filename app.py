@@ -81,6 +81,7 @@ def init_db() -> None:
                 break_id INTEGER NOT NULL REFERENCES breaks(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
                 client TEXT NOT NULL DEFAULT '',
+                client_type TEXT NOT NULL DEFAULT 'Local',
                 duration_sec INTEGER NOT NULL DEFAULT 0,
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
@@ -170,6 +171,11 @@ def init_db() -> None:
             db.execute("ALTER TABLE spots ADD COLUMN catalog_id INTEGER REFERENCES spot_catalog(id) ON DELETE SET NULL")
         if "color" not in spot_columns:
             db.execute("ALTER TABLE spots ADD COLUMN color TEXT NOT NULL DEFAULT 'default'")
+        if "client_type" not in spot_columns:
+            db.execute("ALTER TABLE spots ADD COLUMN client_type TEXT NOT NULL DEFAULT 'Local'")
+        spot_catalog_columns = {row[1] for row in db.execute("PRAGMA table_info(spot_catalog)").fetchall()}
+        if "client_type" not in spot_catalog_columns:
+            db.execute("ALTER TABLE spot_catalog ADD COLUMN client_type TEXT NOT NULL DEFAULT 'Local'")
         # Import any records already used by earlier versions into the reusable catalogs.
         existing_programs = db.execute("SELECT DISTINCT title FROM programs WHERE TRIM(title) <> ''").fetchall()
         for row in existing_programs:
@@ -190,7 +196,7 @@ def init_db() -> None:
             ).fetchone()
             if not found:
                 db.execute(
-                    "INSERT INTO spot_catalog (name, client, duration_sec, active, created_at) VALUES (?, ?, ?, 1, ?)",
+                    "INSERT INTO spot_catalog (name, client, client_type, duration_sec, active, created_at) VALUES (?, ?, ?, ?, 1, ?)",
                     (row["name"], row["client"], row["duration_sec"], timestamp_now()),
                 )
         db.execute(
@@ -628,7 +634,7 @@ def get_catalogs():
                 item["break_template"] = []
             program_items.append(item)
         spots = db.execute(
-            "SELECT id, name, client, duration_sec FROM spot_catalog WHERE active = 1 ORDER BY name COLLATE NOCASE, id"
+            "SELECT id, name, client, client_type, duration_sec FROM spot_catalog WHERE active = 1 ORDER BY name COLLATE NOCASE, id"
         ).fetchall()
     return jsonify({"ok": True, "programs": program_items, "spots": [dict(row) for row in spots]})
 
@@ -704,16 +710,20 @@ def create_spot_catalog_item():
     try:
         name = clean_text(data.get("name"), "nombre del spot")
         client = clean_text(data.get("client"), "cliente", 120, allow_empty=True)
+        client_type = clean_text(data.get("client_type"), "tipo de cliente", 40)
+        allowed_client_types = {"Local", "Clasificación", "Ley audiencia", "Ayuntamiento", "Gobierno", "Promocionales", "INE", "RTC"}
+        if client_type not in allowed_client_types:
+            raise ValueError("Selecciona un tipo de cliente válido.")
         duration = int(data.get("duration_sec") or 0)
         if duration < 0 or duration > 3600:
             raise ValueError("La duración debe estar entre 0 y 3600 segundos.")
         with db_session() as db:
             cur = db.execute(
                 "INSERT INTO spot_catalog (name, client, duration_sec, active, created_at) VALUES (?, ?, ?, 1, ?)",
-                (name, client, duration, timestamp_now()),
+                (name, client, client_type, duration, timestamp_now()),
             )
             audit_action(db, "create", "spot_catalog", cur.lastrowid, name,
-                         after={"name": name, "client": client, "duration_sec": duration, "active": True})
+                         after={"name": name, "client": client, "client_type": client_type, "duration_sec": duration, "active": True})
             return jsonify({"ok": True, "id": cur.lastrowid}), 201
     except (ValueError, TypeError) as exc:
         return api_error(str(exc) or "Revisa los datos del spot.")
@@ -733,16 +743,16 @@ def update_spot_catalog_item(item_id: int):
             raise ValueError("La duración debe estar entre 0 y 3600 segundos.")
         with db_session() as db:
             target = db.execute(
-                "SELECT id, name, client, duration_sec, active FROM spot_catalog WHERE id = ? AND active = 1",
+                "SELECT id, name, client, client_type, duration_sec, active FROM spot_catalog WHERE id = ? AND active = 1",
                 (item_id,),
             ).fetchone()
             if not target:
                 return api_error("No se encontró el spot del catálogo.", 404)
-            before = row_snapshot(target, ("name", "client", "duration_sec", "active"))
-            after = {"name": name, "client": client, "duration_sec": duration, "active": True}
+            before = row_snapshot(target, ("name", "client", "client_type", "duration_sec", "active"))
+            after = {"name": name, "client": client, "client_type": client_type, "duration_sec": duration, "active": True}
             db.execute(
-                "UPDATE spot_catalog SET name = ?, client = ?, duration_sec = ? WHERE id = ? AND active = 1",
-                (name, client, duration, item_id),
+                "UPDATE spot_catalog SET name = ?, client = ?, client_type = ?, duration_sec = ? WHERE id = ? AND active = 1",
+                (name, client, client_type, duration, item_id),
             )
             if before != after:
                 audit_action(db, "update", "spot_catalog", item_id, name, before=before, after=after)
@@ -945,7 +955,7 @@ def create_spot():
             return api_error("El color seleccionado no es válido.")
         with db_session() as db:
             catalog_item = db.execute(
-                "SELECT name, client, duration_sec FROM spot_catalog WHERE id = ? AND active = 1", (catalog_id,)
+                "SELECT name, client, client_type, duration_sec FROM spot_catalog WHERE id = ? AND active = 1", (catalog_id,)
             ).fetchone()
             if not catalog_item:
                 return api_error("Selecciona un spot válido del catálogo.")
@@ -956,8 +966,8 @@ def create_spot():
                 "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM spots WHERE break_id = ?", (break_id,)
             ).fetchone()[0]
             cur = db.execute(
-                "INSERT INTO spots (break_id, name, client, duration_sec, sort_order, created_at, catalog_id, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (break_id, catalog_item["name"], catalog_item["client"], catalog_item["duration_sec"], order, timestamp_now(), catalog_id, color),
+                "INSERT INTO spots (break_id, name, client, client_type, duration_sec, sort_order, created_at, catalog_id, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (break_id, catalog_item["name"], catalog_item["client"], catalog_item["client_type"], catalog_item["duration_sec"], order, timestamp_now(), catalog_id, color),
             )
             parent = db.execute(
                 "SELECT b.name AS break_name, p.title AS program_title, p.air_date "
@@ -991,19 +1001,19 @@ def update_spot(item_id: int):
             if not catalog_item:
                 return api_error("Selecciona un spot válido del catálogo.")
             target = db.execute(
-                "SELECT s.id, s.break_id, s.name, s.client, s.duration_sec, s.catalog_id, s.color, "
+                "SELECT s.id, s.break_id, s.name, s.client, s.client_type, s.duration_sec, s.catalog_id, s.color, "
                 "b.name AS break_name, p.title AS program_title, p.air_date "
                 "FROM spots s JOIN breaks b ON b.id = s.break_id JOIN programs p ON p.id = b.program_id "
                 "WHERE s.id = ?", (item_id,)
             ).fetchone()
             if not target:
                 return api_error("No se encontró el spot.", 404)
-            before = row_snapshot(target, ("break_id", "name", "client", "duration_sec", "catalog_id", "color", "break_name", "program_title", "air_date"))
+            before = row_snapshot(target, ("break_id", "name", "client", "client_type", "duration_sec", "catalog_id", "color", "break_name", "program_title", "air_date"))
             after = {**before, "name": catalog_item["name"], "client": catalog_item["client"],
                      "duration_sec": catalog_item["duration_sec"], "catalog_id": catalog_id, "color": color}
             db.execute(
-                "UPDATE spots SET name = ?, client = ?, duration_sec = ?, catalog_id = ?, color = ? WHERE id = ?",
-                (catalog_item["name"], catalog_item["client"], catalog_item["duration_sec"], catalog_id, color, item_id),
+                "UPDATE spots SET name = ?, client = ?, client_type = ?, duration_sec = ?, catalog_id = ?, color = ? WHERE id = ?",
+                (catalog_item["name"], catalog_item["client"], catalog_item["client_type"], catalog_item["duration_sec"], catalog_id, color, item_id),
             )
             if before != after:
                 audit_action(db, "update", "spot", item_id, catalog_item["name"], before=before, after=after)
@@ -1088,7 +1098,7 @@ def delete_program(item_id: int):
         nested_breaks = []
         for break_row in break_rows:
             child_spots = db.execute(
-                "SELECT id, name, client, duration_sec, catalog_id FROM spots WHERE break_id = ? ORDER BY sort_order, id",
+                "SELECT id, name, client, client_type, duration_sec, catalog_id FROM spots WHERE break_id = ? ORDER BY sort_order, id",
                 (break_row["id"],),
             ).fetchall()
             nested_breaks.append({**dict(break_row), "spots": [dict(spot) for spot in child_spots]})
@@ -1209,7 +1219,7 @@ def export_csv():
     writer = csv.writer(output)
     writer.writerow([
         "Fecha", "Programa", "Inicio programado", "Fin programado", "Inicio real", "Fin real",
-        "Corte", "Horario deseado", "Entrada real del corte", "Spot", "Cliente", "Duración (segundos)"
+        "Corte", "Horario deseado", "Entrada real del corte", "Spot", "Cliente", "Tipo de cliente", "Duración (segundos)"
     ])
     with db_session() as db:
         programs = db.execute(
@@ -1229,7 +1239,7 @@ def export_csv():
                           br["scheduled_time"], br["actual_start"] or ""]
                 if spots:
                     for spot in spots:
-                        writer.writerow(common + [spot["name"], spot["client"], spot["duration_sec"]])
+                        writer.writerow(common + [spot["name"], spot["client"], spot["client_type"], spot["duration_sec"]])
                 else:
                     writer.writerow(common + ["", "", ""])
     response = make_response("\ufeff" + output.getvalue())
