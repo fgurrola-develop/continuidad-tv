@@ -4,7 +4,7 @@ Aplicación web para organizar la continuidad diaria de un canal de televisión:
 
 ## Versión actual
 
-**3.11 — Plantillas de cortes por programa**
+**3.12 — Plantillas de cortes por programa**
 
 ### Funcionalidades
 
@@ -136,3 +136,8 @@ Instala o actualiza las dependencias con:
 pip install -r requirements.txt
 ```
 
+
+
+### Versión 3.12
+- El operador registra el fin del programa manualmente con Enter después de completar todos sus cortes.
+- El sistema bloquea el fin del programa mientras haya cortes pendientes.
