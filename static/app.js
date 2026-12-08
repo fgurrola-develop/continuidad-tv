@@ -209,8 +209,8 @@ const pickerConfig = {
     input: '#spotCatalogSearch', hidden: '#spotCatalogId', results: '#spotCatalogResults',
     hint: '#spotCatalogHint', wrapper: '#spotPicker',
     items: () => state.catalogs.spots,
-    label: item => `${item.name}${item.client ? ` · ${item.client}` : ''} · ${Number(item.duration_sec || 0)} s`,
-    search: item => `${item.name} ${item.client || ''} ${item.duration_sec || ''}`,
+    label: item => `${item.name}${item.client ? ` · ${item.client}` : ''} · ${item.client_type || 'Local'} · ${Number(item.duration_sec || 0)} s`,
+    search: item => `${item.name} ${item.client || ''} ${item.client_type || 'Local'} ${item.duration_sec || ''}`,
     empty: 'No se encontraron spots. Prueba con el nombre o cliente.'
   }
 };
@@ -375,13 +375,13 @@ function renderCatalogs() {
   const programQuery = normalizeSearch($('#programCatalogFilter')?.value || '');
   const spotQuery = normalizeSearch($('#spotCatalogFilter')?.value || '');
   const visiblePrograms = programs.filter(item => normalizeSearch(item.title).includes(programQuery));
-  const visibleSpots = spots.filter(item => normalizeSearch(`${item.name} ${item.client || ''} ${item.duration_sec || ''}`).includes(spotQuery));
+  const visibleSpots = spots.filter(item => normalizeSearch(`${item.name} ${item.client || ''} ${item.client_type || 'Local'} ${item.duration_sec || ''}`).includes(spotQuery));
   $('#programCatalogCount').textContent = programs.length;
   $('#spotCatalogCount').textContent = spots.length;
   $('#programCatalogList').innerHTML = visiblePrograms.length ? visiblePrograms.map(item => `
     <div class="catalog-item"><span class="catalog-item-name">${escapeHtml(item.title)}</span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-program" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-program" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${programs.length ? 'No hay programas que coincidan con la búsqueda.' : 'Todavía no hay programas guardados.'}</div>`;
   $('#spotCatalogList').innerHTML = visibleSpots.length ? visibleSpots.map(item => `
-    <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.client || 'Sin cliente')} · ${Number(item.duration_sec || 0)} s</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-spot" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-spot" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${spots.length ? 'No hay spots que coincidan con la búsqueda.' : 'Todavía no hay spots guardados.'}</div>`;
+    <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.client || 'Sin cliente')} · ${escapeHtml(item.client_type || 'Local')} · ${Number(item.duration_sec || 0)} s</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-spot" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-spot" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${spots.length ? 'No hay spots que coincidan con la búsqueda.' : 'Todavía no hay spots guardados.'}</div>`;
   populateCatalogPickers();
 }
 
@@ -784,7 +784,7 @@ if (IS_ADMIN) {
     const itemId = form.elements.item_id.value;
     const payload = {
       name: form.elements.name.value.trim(), client: form.elements.client.value.trim(),
-      duration_sec: form.elements.duration_sec.value,
+      client_type: form.elements.client_type.value, duration_sec: form.elements.duration_sec.value,
     };
     try {
       await api(itemId ? `/api/catalog/spots/${itemId}` : '/api/catalog/spots', {
@@ -824,7 +824,7 @@ if (IS_ADMIN) {
     if (!item) return;
     if (button.dataset.catalogAction === 'edit-spot') {
       const form = $('#spotCatalogForm');
-      fillForm(form, { item_id: item.id, name: item.name, client: item.client, duration_sec: item.duration_sec });
+      fillForm(form, { item_id: item.id, name: item.name, client: item.client, client_type: item.client_type || "Local", duration_sec: item.duration_sec });
       $('#spotCatalogSubmit').textContent = 'Guardar cambios';
       form.elements.name.focus();
       return;
