@@ -85,7 +85,7 @@ function render() {
       const spotHtml = (b.spots || []).map(s => `
         <div class="spot-row spot-color-${escapeHtml(s.color || 'default')}">
           <span class="spot-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
-          <span class="spot-client">${escapeHtml(s.client || '—')}</span>
+          <span class="spot-client">${escapeHtml(s.client || '—')} · ${escapeHtml(s.client_type || 'Local')}</span>
           <span class="spot-actions">
             <span class="spot-duration">${durationLabel(s.duration_sec)}</span>
             ${IS_ADMIN ? `<button class="text-action" data-action="edit-spot" data-id="${s.id}">Editar</button><button class="text-action" data-action="delete-spot" data-id="${s.id}" title="Eliminar spot">Eliminar</button>` : ''}
