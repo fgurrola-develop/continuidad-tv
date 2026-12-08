@@ -187,20 +187,20 @@ def init_db() -> None:
             "UPDATE programs SET catalog_id = (SELECT id FROM program_catalog pc WHERE pc.title = programs.title COLLATE NOCASE LIMIT 1) WHERE catalog_id IS NULL"
         )
         existing_spots = db.execute(
-            "SELECT DISTINCT name, client, duration_sec FROM spots WHERE TRIM(name) <> ''"
+            "SELECT DISTINCT name, client, client_type, duration_sec FROM spots WHERE TRIM(name) <> ''"
         ).fetchall()
         for row in existing_spots:
             found = db.execute(
-                "SELECT id FROM spot_catalog WHERE name = ? COLLATE NOCASE AND client = ? AND duration_sec = ? ORDER BY id LIMIT 1",
-                (row["name"], row["client"], row["duration_sec"]),
+                "SELECT id FROM spot_catalog WHERE name = ? COLLATE NOCASE AND client = ? AND client_type = ? AND duration_sec = ? ORDER BY id LIMIT 1",
+                (row["name"], row["client"], row["client_type"], row["duration_sec"]),
             ).fetchone()
             if not found:
                 db.execute(
                     "INSERT INTO spot_catalog (name, client, client_type, duration_sec, active, created_at) VALUES (?, ?, ?, ?, 1, ?)",
-                    (row["name"], row["client"], row["duration_sec"], timestamp_now()),
+                    (row["name"], row["client"], row["client_type"], row["duration_sec"], timestamp_now()),
                 )
         db.execute(
-            "UPDATE spots SET catalog_id = (SELECT id FROM spot_catalog sc WHERE sc.name = spots.name COLLATE NOCASE AND sc.client = spots.client AND sc.duration_sec = spots.duration_sec ORDER BY sc.id LIMIT 1) WHERE catalog_id IS NULL"
+            "UPDATE spots SET catalog_id = (SELECT id FROM spot_catalog sc WHERE sc.name = spots.name COLLATE NOCASE AND sc.client = spots.client AND sc.client_type = spots.client_type AND sc.duration_sec = spots.duration_sec ORDER BY sc.id LIMIT 1) WHERE catalog_id IS NULL"
         )
         # Create the first administrator only once, using the bootstrap credentials
         # configured in the environment / run_windows.bat. Passwords are hashed.
@@ -719,7 +719,7 @@ def create_spot_catalog_item():
             raise ValueError("La duración debe estar entre 0 y 3600 segundos.")
         with db_session() as db:
             cur = db.execute(
-                "INSERT INTO spot_catalog (name, client, duration_sec, active, created_at) VALUES (?, ?, ?, 1, ?)",
+                "INSERT INTO spot_catalog (name, client, client_type, duration_sec, active, created_at) VALUES (?, ?, ?, ?, 1, ?)",
                 (name, client, client_type, duration, timestamp_now()),
             )
             audit_action(db, "create", "spot_catalog", cur.lastrowid, name,
@@ -738,6 +738,10 @@ def update_spot_catalog_item(item_id: int):
     try:
         name = clean_text(data.get("name"), "nombre del spot")
         client = clean_text(data.get("client"), "cliente", 120, allow_empty=True)
+        client_type = clean_text(data.get("client_type"), "tipo de cliente", 40)
+        allowed_client_types = {"Local", "Clasificación", "Ley audiencia", "Ayuntamiento", "Gobierno", "Promocionales", "INE", "RTC"}
+        if client_type not in allowed_client_types:
+            raise ValueError("Selecciona un tipo de cliente válido.")
         duration = int(data.get("duration_sec") or 0)
         if duration < 0 or duration > 3600:
             raise ValueError("La duración debe estar entre 0 y 3600 segundos.")
