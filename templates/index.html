@@ -177,6 +177,7 @@
             <input type="hidden" name="item_id">
             <label>Nombre o identificación<input name="name" maxlength="160" required placeholder="Ej. SPOT 001 - Campaña"></label>
             <label>Cliente / anunciante <span class="optional">(opcional)</span><input name="client" maxlength="120" placeholder="Nombre del cliente"></label>
+            <label>Tipo de cliente<select name="client_type" required><option value="">Selecciona el tipo</option><option value="Local">Local</option><option value="Clasificación">Clasificación</option><option value="Ley audiencia">Ley audiencia</option><option value="Ayuntamiento">Ayuntamiento</option><option value="Gobierno">Gobierno</option><option value="Promocionales">Promocionales</option><option value="INE">INE</option><option value="RTC">RTC</option></select></label>
             <label>Duración en segundos<input name="duration_sec" type="number" min="0" max="3600" value="20"></label>
             <div class="catalog-form-actions"><button type="button" class="secondary-button" data-reset-catalog="spot">Limpiar</button><button type="submit" class="primary-button" id="spotCatalogSubmit">Agregar spot</button></div>
           </form>
