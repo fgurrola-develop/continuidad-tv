@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.11">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.12">
 </head>
 <body data-view="{{ view }}">
   <div class="app-shell">
@@ -22,7 +22,7 @@
       <a class="nav-item" href="/logout"><span class="nav-icon">⇄</span> Cambiar de usuario</a>
       <div class="sidebar-bottom">
         <div class="server-indicator"><span class="live-dot"></span><div><b>Servidor local</b><small id="serverStatus">Conectando...</small></div></div>
-        <div class="sidebar-version">{% if view == 'admin' %}MÓDULO DE ADMINISTRACIÓN{% else %}MÓDULO DE OPERACIÓN{% endif %} · 3.6</div>
+        <div class="sidebar-version">{% if view == 'admin' %}MÓDULO DE ADMINISTRACIÓN{% else %}MÓDULO DE OPERACIÓN{% endif %} · 3.12</div>
       </div>
     </aside>
 
@@ -243,6 +243,6 @@
   {% endif %}
 
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='app.js') }}?v=3.11"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=3.12"></script>
 </body>
 </html>
