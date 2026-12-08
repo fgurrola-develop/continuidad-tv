@@ -981,7 +981,8 @@ def create_spot():
                          after={"break_id": break_id, "break": parent["break_name"],
                                 "program": parent["program_title"], "air_date": parent["air_date"],
                                 "name": catalog_item["name"], "client": catalog_item["client"],
-                                "duration_sec": catalog_item["duration_sec"], "catalog_id": catalog_id, "color": color})
+                                "client_type": catalog_item["client_type"], "duration_sec": catalog_item["duration_sec"],
+                                "catalog_id": catalog_id, "color": color})
             return jsonify({"ok": True, "id": cur.lastrowid}), 201
     except (ValueError, TypeError) as exc:
         return api_error(str(exc) or "Selecciona un corte y un spot válidos.")
@@ -1141,7 +1142,7 @@ def delete_spot(item_id: int):
         return denied
     with db_session() as db:
         target = db.execute(
-            "SELECT s.id, s.name, s.client, s.duration_sec, s.catalog_id, s.color, s.break_id, "
+            "SELECT s.id, s.name, s.client, s.client_type, s.duration_sec, s.catalog_id, s.color, s.break_id, "
             "b.name AS break_name, p.title AS program_title, p.air_date "
             "FROM spots s JOIN breaks b ON b.id = s.break_id JOIN programs p ON p.id = b.program_id "
             "WHERE s.id = ?", (item_id,)
@@ -1235,7 +1236,7 @@ def export_csv():
             ).fetchall()
             if not breaks:
                 writer.writerow([air_date, program["title"], program["scheduled_start"], program["scheduled_end"],
-                                 program["actual_start"] or "", program["actual_end"] or "", "", "", "", "", "", ""])
+                                 program["actual_start"] or "", program["actual_end"] or "", "", "", "", "", "", "", ""])
             for br in breaks:
                 spots = db.execute("SELECT * FROM spots WHERE break_id = ? ORDER BY sort_order, id", (br["id"],)).fetchall()
                 common = [air_date, program["title"], program["scheduled_start"], program["scheduled_end"],
