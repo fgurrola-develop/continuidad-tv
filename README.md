@@ -4,7 +4,7 @@ Aplicación web para organizar la continuidad diaria de un canal de televisión:
 
 ## Versión actual
 
-**3.12 — Plantillas de cortes por programa**
+**3.13 — Tipo de cliente en spots**
 
 ### Funcionalidades
 
@@ -14,6 +14,7 @@ Aplicación web para organizar la continuidad diaria de un canal de televisión:
 - Definición de la cantidad de cortes al crear una programación y captura del horario deseado de cada corte.
 - **Plantillas de cortes por programa:** la primera programación guarda automáticamente la cantidad de cortes y sus horarios habituales. Al volver a seleccionar el programa, el sistema carga esa plantilla.
 - Los cambios puntuales de una fecha no modifican la plantilla habitual. El administrador puede marcar la opción para actualizarla cuando cambie la estructura normal del programa.
+- Tipo de cliente seleccionable para cada spot: Local, Clasificación, Ley audiencia, Ayuntamiento, Gobierno, Promocionales, INE y RTC.
 - Colores de fondo para identificar spots especiales.
 - Validación para evitar que los horarios de dos programas se traslapen.
 - Usuarios con roles de administrador y operador.
@@ -29,6 +30,8 @@ Aplicación web para organizar la continuidad diaria de un canal de televisión:
 | 3.9 | Validación de horarios para impedir traslapes entre programas. |
 | 3.10 | Al crear un programa se indica la cantidad de cortes y el horario deseado de cada uno. |
 | 3.11 | Plantillas reutilizables de cortes y horarios por programa. |
+| 3.12 | Fin del programa registrado manualmente por el operador después de completar los cortes. |
+| 3.13 | Tipo de cliente seleccionable y visible en spots. |
 
 ## Tecnologías
 
