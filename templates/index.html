@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.14">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.15">
 </head>
 <body data-view="{{ view }}">
   <div class="app-shell">
@@ -130,7 +130,7 @@
   <dialog id="spotDialog" class="modal">
     <form id="spotForm" class="modal-card">
       <div class="modal-header"><div><div class="eyebrow">INVENTARIO DEL CORTE</div><h3 id="spotDialogTitle">Agregar spot</h3></div><button type="button" class="close-button" data-close="spotDialog">×</button></div>
-      <input type="hidden" name="break_id"><input type="hidden" name="item_id">
+      <input type="hidden" name="break_id"><input type="hidden" name="item_id"><input type="hidden" id="spotTargetProgramId">
       <label class="picker-label" for="spotCatalogSearch">Buscar spot del catálogo
         <div class="search-picker" id="spotPicker">
           <input id="spotCatalogSearch" type="search" placeholder="Escribe el nombre o cliente del spot…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="spotCatalogResults" aria-expanded="false" required>
@@ -140,6 +140,11 @@
         </div>
       </label>
       <p class="form-help">El nombre, cliente y duración se completan desde el catálogo. Puedes administrar los spots en <button type="button" class="inline-link" data-open-catalogs>Catálogos</button>.</p>
+      <section id="spotBreakTargetsField" class="spot-break-targets-field" hidden>
+        <div class="field-heading"><strong>Agregar también a otros cortes</strong><small>Selecciona uno o varios cortes del mismo programa.</small></div>
+        <div id="spotBreakTargets" class="spot-break-targets"></div>
+      </section>
+      <p id="spotMultiHint" class="form-help" hidden>El spot se creará como una aparición independiente en cada corte seleccionado.</p>
       <label for="spotColor">Color identificador
         <select id="spotColor" name="color">
           <option value="default">Normal (sin color)</option>
@@ -244,6 +249,6 @@
   {% endif %}
 
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='app.js') }}?v=3.14"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=3.15"></script>
 </body>
 </html>
