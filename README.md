@@ -146,3 +146,12 @@ pip install -r requirements.txt
 ### Versión 3.12
 - El operador registra el fin del programa manualmente con Enter después de completar todos sus cortes.
 - El sistema bloquea el fin del programa mientras haya cortes pendientes.
+
+
+## Versión 3.15 — agregar un spot a varios cortes
+
+- Al agregar un spot desde un corte, el administrador puede seleccionar uno o varios cortes del mismo programa.
+- El sistema crea una aparición independiente del spot en cada corte seleccionado.
+- Se conserva el catálogo, cliente, tipo de cliente, duración y color elegido.
+- Cada aparición queda registrada individualmente en la bitácora de auditoría.
+- La operación se valida en el servidor y se guarda en una sola transacción; no permite seleccionar cortes de otro programa.
