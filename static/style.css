@@ -387,3 +387,8 @@ body, .app-shell, .main-content {
 }
 .program-template-update[hidden] { display: none !important; }
 .program-template-update input { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; accent-color: #3478e5; }
+
+
+/* Controles para cambiar el orden de spots dentro de cada corte. */
+.spot-actions .spot-move { font-size: 16px; font-weight: 800; line-height: 1; min-width: 25px; padding: 2px 5px; border-radius: 5px; }
+.spot-actions .spot-move:disabled { opacity: .25; cursor: not-allowed; }
