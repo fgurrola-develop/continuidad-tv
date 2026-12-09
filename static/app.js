@@ -82,13 +82,13 @@ function render() {
     const breakHtml = (p.breaks || []).map((b, bIndex) => {
       const [bClass, bText] = breakStatus(b);
       const isSelected = state.selectedBreakId === b.id;
-      const spotHtml = (b.spots || []).map(s => `
+      const spotHtml = (b.spots || []).map((s, sIndex) => `
         <div class="spot-row spot-color-${escapeHtml(s.color || 'default')}">
           <span class="spot-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
           <span class="spot-client">${escapeHtml(s.client || '—')} · ${escapeHtml(s.client_type || 'Local')}</span>
           <span class="spot-actions">
             <span class="spot-duration">${durationLabel(s.duration_sec)}</span>
-            ${IS_ADMIN ? `<button class="text-action" data-action="edit-spot" data-id="${s.id}">Editar</button><button class="text-action" data-action="delete-spot" data-id="${s.id}" title="Eliminar spot">Eliminar</button>` : ''}
+            ${IS_ADMIN ? `<button class="text-action spot-move" data-action="move-spot-up" data-id="${s.id}" data-break-id="${b.id}" aria-label="Mover ${escapeHtml(s.name)} arriba" title="Mover arriba" ${sIndex === 0 ? 'disabled' : ''}>↑</button><button class="text-action spot-move" data-action="move-spot-down" data-id="${s.id}" data-break-id="${b.id}" aria-label="Mover ${escapeHtml(s.name)} abajo" title="Mover abajo" ${sIndex === b.spots.length - 1 ? 'disabled' : ''}>↓</button><button class="text-action" data-action="edit-spot" data-id="${s.id}">Editar</button><button class="text-action" data-action="delete-spot" data-id="${s.id}" title="Eliminar spot">Eliminar</button>` : ''}
           </span>
         </div>`).join('');
 
@@ -947,6 +947,25 @@ if (IS_ADMIN) {
       openDialog('spotDialog');
       return;
     }
+    if (action === 'move-spot-up' || action === 'move-spot-down') {
+      const breakId = Number(actionButton.dataset.breakId);
+      const parent = getBreak(breakId);
+      if (!parent) return;
+      const ordered = [...(parent.spots || [])];
+      const index = ordered.findIndex(spot => spot.id === id);
+      const targetIndex = index + (action === 'move-spot-up' ? -1 : 1);
+      if (index < 0 || targetIndex < 0 || targetIndex >= ordered.length) return;
+      [ordered[index], ordered[targetIndex]] = [ordered[targetIndex], ordered[index]];
+      try {
+        await api(`/api/breaks/${breakId}/spots/order`, {
+          method: 'POST', body: JSON.stringify({ spot_ids: ordered.map(spot => spot.id) }),
+        });
+        await loadDay(true);
+        toast('Posición del spot actualizada.');
+      } catch (error) { toast(error.message, 'error'); }
+      return;
+    }
+
     if (action.startsWith('delete-')) {
       const type = action.slice(7);
       const label = type === 'program' ? 'programa y sus cortes/spots' : type === 'break' ? 'corte y sus spots' : 'spot';
