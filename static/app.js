@@ -181,6 +181,18 @@ function fillForm(form, values) {
   });
 }
 
+function renderSpotBreakTargets(programId, selectedBreakId) {
+  const program = getProgram(programId);
+  const container = $('#spotBreakTargets');
+  if (!container || !program) return;
+  const breaks = program.breaks || [];
+  container.innerHTML = breaks.length ? breaks.map((br, index) => `
+    <label class="spot-break-target">
+      <input type="checkbox" name="target_break_ids" value="${br.id}" ${br.id === selectedBreakId ? 'checked' : ''}>
+      <span><strong>Corte ${index + 1}: ${escapeHtml(br.name)}</strong><small>Hora deseada: ${escapeHtml(br.scheduled_time)}</small></span>
+    </label>`).join('') : '<p class="form-help">Este programa todavía no tiene cortes.</p>';
+}
+
 function renderProgramBreakTimes(count, existingTimes = []) {
   const container = $('#programBreakTimes');
   if (!container) return;
@@ -894,12 +906,20 @@ if (IS_ADMIN) {
       break_id: form.get('break_id'), catalog_id: form.get('catalog_id'),
       color: form.get('color') || 'default',
     };
+    const selectedBreakIds = $('#spotBreakTargets input[name="target_break_ids"]:checked').map(input => Number(input.value));
     try {
-      await api(itemId ? `/api/spots/${itemId}` : '/api/spots', {
-        method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
-      });
+      if (itemId) {
+        await api(`/api/spots/${itemId}`, { method: 'PUT', body: JSON.stringify(payload) });
+      } else {
+        if (!selectedBreakIds.length) return toast('Selecciona al menos un corte.', 'error');
+        const programId = Number($('#spotTargetProgramId').value);
+        await api(`/api/programs/${programId}/spots/bulk`, {
+          method: 'POST',
+          body: JSON.stringify({ catalog_id: payload.catalog_id, break_ids: selectedBreakIds, color: payload.color }),
+        });
+      }
       closeDialog('spotDialog');
-      toast(itemId ? 'Spot actualizado.' : 'Spot agregado al corte.');
+      toast(itemId ? 'Spot actualizado.' : `Spot agregado a ${selectedBreakIds.length} corte(s).`);
       await loadDay(true);
     } catch (error) { toast(error.message, 'error'); }
   });
@@ -941,8 +961,22 @@ if (IS_ADMIN) {
       fillForm(form, item
         ? { item_id: item.id, break_id: '', catalog_id: item.catalog_id, color: item.color || 'default' }
         : { item_id: '', break_id: id, catalog_id: '', color: 'default' });
-      if (item) setCatalogPickerValue('spot', item.catalog_id);
-      else clearCatalogPicker('spot');
+      const targetBox = $('#spotBreakTargetsField');
+      const multiHint = $('#spotMultiHint');
+      if (item) {
+        targetBox.hidden = true;
+        multiHint.hidden = true;
+        setCatalogPickerValue('spot', item.catalog_id);
+      } else {
+        clearCatalogPicker('spot');
+        const parentProgram = state.programs.find(program => (program.breaks || []).some(br => br.id === id));
+        if (!parentProgram) return toast('No se encontró el programa del corte.', 'error');
+        form.elements.break_id.value = String(id);
+        targetBox.hidden = false;
+        multiHint.hidden = false;
+        $('#spotTargetProgramId').value = String(parentProgram.id);
+        renderSpotBreakTargets(parentProgram.id, id);
+      }
       $('#spotDialogTitle').textContent = item ? 'Editar spot' : 'Agregar spot';
       openDialog('spotDialog');
       return;
