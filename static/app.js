@@ -906,7 +906,7 @@ if (IS_ADMIN) {
       break_id: form.get('break_id'), catalog_id: form.get('catalog_id'),
       color: form.get('color') || 'default',
     };
-    const selectedBreakIds = $('#spotBreakTargets input[name="target_break_ids"]:checked').map(input => Number(input.value));
+    const selectedBreakIds = $$('#spotBreakTargets input[name="target_break_ids"]:checked').map(input => Number(input.value));
     try {
       if (itemId) {
         await api(`/api/spots/${itemId}`, { method: 'PUT', body: JSON.stringify(payload) });
