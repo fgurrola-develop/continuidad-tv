@@ -1026,6 +1026,45 @@ def update_spot(item_id: int):
     except (ValueError, TypeError) as exc:
         return api_error(str(exc) or "Selecciona un spot del catálogo.")
 
+@app.post("/api/breaks/<int:break_id>/spots/order")
+def reorder_break_spots(break_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    spot_ids = data.get("spot_ids")
+    if not isinstance(spot_ids, list) or not all(isinstance(value, int) and not isinstance(value, bool) for value in spot_ids):
+        return api_error("La lista de posiciones enviada no es válida.")
+    if len(spot_ids) != len(set(spot_ids)):
+        return api_error("La lista contiene spots repetidos.")
+    with db_session() as db:
+        parent = db.execute(
+            "SELECT b.id, b.name AS break_name, p.title AS program_title, p.air_date "
+            "FROM breaks b JOIN programs p ON p.id = b.program_id WHERE b.id = ?", (break_id,)
+        ).fetchone()
+        if not parent:
+            return api_error("No se encontró el corte.", 404)
+        current = db.execute(
+            "SELECT id, name, sort_order FROM spots WHERE break_id = ? ORDER BY sort_order, id", (break_id,)
+        ).fetchall()
+        current_ids = [row["id"] for row in current]
+        if len(spot_ids) != len(current_ids) or set(spot_ids) != set(current_ids):
+            return api_error("La lista debe contener todos los spots de este corte, sin moverlos a otro corte.")
+        before = [{"id": row["id"], "name": row["name"], "position": index + 1}
+                  for index, row in enumerate(current)]
+        by_id = {row["id"]: row["name"] for row in current}
+        for position, spot_id in enumerate(spot_ids, start=1):
+            db.execute("UPDATE spots SET sort_order = ? WHERE id = ? AND break_id = ?",
+                       (position, spot_id, break_id))
+        after = [{"id": spot_id, "name": by_id[spot_id], "position": index + 1}
+                 for index, spot_id in enumerate(spot_ids)]
+        if before != after:
+            audit_action(db, "reorder", "break", break_id, parent["break_name"],
+                         before={"program": parent["program_title"], "air_date": parent["air_date"], "spots": before},
+                         after={"program": parent["program_title"], "air_date": parent["air_date"], "spots": after})
+    return jsonify({"ok": True})
+
+
 @app.post("/api/record")
 def record_event():
     denied = require_api_role("operator")
