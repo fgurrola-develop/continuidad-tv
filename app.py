@@ -987,6 +987,68 @@ def create_spot():
     except (ValueError, TypeError) as exc:
         return api_error(str(exc) or "Selecciona un corte y un spot válidos.")
 
+@app.post("/api/programs/<int:program_id>/spots/bulk")
+def create_spots_for_program(program_id: int):
+    """Agrega una misma pieza del catálogo a varios cortes del mismo programa."""
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        catalog_id = int(data.get("catalog_id"))
+        break_ids = data.get("break_ids")
+        color = str(data.get("color") or "default")
+        allowed_colors = {"default", "blue", "green", "yellow", "orange", "red", "purple"}
+        if color not in allowed_colors:
+            return api_error("El color seleccionado no es válido.")
+        if not isinstance(break_ids, list) or not break_ids:
+            return api_error("Selecciona al menos un corte.")
+        if not all(isinstance(value, int) and not isinstance(value, bool) for value in break_ids):
+            return api_error("La selección de cortes no es válida.")
+        if len(break_ids) != len(set(break_ids)):
+            return api_error("Hay cortes repetidos en la selección.")
+        with db_session() as db:
+            program = db.execute("SELECT id, title, air_date FROM programs WHERE id = ?", (program_id,)).fetchone()
+            if not program:
+                return api_error("No se encontró el programa.", 404)
+            catalog_item = db.execute(
+                "SELECT name, client, client_type, duration_sec FROM spot_catalog WHERE id = ? AND active = 1",
+                (catalog_id,),
+            ).fetchone()
+            if not catalog_item:
+                return api_error("Selecciona un spot válido del catálogo.")
+            placeholders = ",".join("?" for _ in break_ids)
+            selected = db.execute(
+                f"SELECT id, name FROM breaks WHERE program_id = ? AND id IN ({placeholders}) ORDER BY sort_order, id",
+                [program_id, *break_ids],
+            ).fetchall()
+            if len(selected) != len(break_ids):
+                return api_error("Todos los cortes seleccionados deben pertenecer a este programa.")
+            created = []
+            for br in selected:
+                order = db.execute(
+                    "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM spots WHERE break_id = ?", (br["id"],)
+                ).fetchone()[0]
+                cur = db.execute(
+                    "INSERT INTO spots (break_id, name, client, client_type, duration_sec, sort_order, created_at, catalog_id, color) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (br["id"], catalog_item["name"], catalog_item["client"], catalog_item["client_type"],
+                     catalog_item["duration_sec"], order, timestamp_now(), catalog_id, color),
+                )
+                audit_action(
+                    db, "create", "spot", cur.lastrowid, catalog_item["name"],
+                    after={"break_id": br["id"], "break": br["name"], "program": program["title"],
+                           "air_date": program["air_date"], "name": catalog_item["name"],
+                           "client": catalog_item["client"], "client_type": catalog_item["client_type"],
+                           "duration_sec": catalog_item["duration_sec"], "catalog_id": catalog_id,
+                           "color": color, "bulk_added": True},
+                )
+                created.append({"id": cur.lastrowid, "break_id": br["id"], "break": br["name"]})
+        return jsonify({"ok": True, "created": created, "count": len(created)}), 201
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Revisa el spot y los cortes seleccionados.")
+
+
 @app.put("/api/spots/<int:item_id>")
 def update_spot(item_id: int):
     denied = require_api_role("admin")
