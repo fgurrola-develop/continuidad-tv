@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.16">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.17">
 </head>
 <body data-view="{{ view }}">
   <div class="app-shell">
@@ -169,6 +169,8 @@
           <form id="programCatalogForm" class="catalog-form">
             <input type="hidden" name="item_id">
             <label>Nombre del programa<input name="title" maxlength="160" required placeholder="Ej. Noticiero Matutino"></label>
+            <label>Clasificación del programa<select name="content_rating"><option value="">Sin clasificación / No aplica</option><option value="AA">AA</option><option value="A">A</option><option value="B">B</option><option value="B15">B15</option><option value="C">C</option><option value="D">D</option></select></label>
+            <label class="catalog-check-option"><input type="checkbox" name="requires_curtain"> Requiere cortinilla de responsabilidad del Canal 12</label>
             <div class="catalog-form-actions"><button type="button" class="secondary-button" data-reset-catalog="program">Limpiar</button><button type="submit" class="primary-button" id="programCatalogSubmit">Agregar programa</button></div>
           </form>
           <label class="catalog-filter">Buscar en programas guardados
@@ -251,6 +253,6 @@
   {% endif %}
 
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='app.js') }}?v=3.16"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=3.17"></script>
 </body>
 </html>
