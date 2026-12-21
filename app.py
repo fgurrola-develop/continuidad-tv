@@ -76,10 +76,18 @@ def init_db() -> None:
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS mention_catalog (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS mentions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 program_id INTEGER NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
                 after_break_id INTEGER NOT NULL REFERENCES breaks(id) ON DELETE CASCADE,
+                catalog_id INTEGER REFERENCES mention_catalog(id) ON DELETE SET NULL,
                 name TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
                 scheduled_time TEXT NOT NULL,
@@ -166,6 +174,19 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_program_catalog_active ON program_catalog(active, title);
             CREATE INDEX IF NOT EXISTS idx_spot_catalog_active ON spot_catalog(active, name);
             """
+        )
+        mention_columns = {row[1] for row in db.execute("PRAGMA table_info(mentions)").fetchall()}
+        if "catalog_id" not in mention_columns:
+            db.execute("ALTER TABLE mentions ADD COLUMN catalog_id INTEGER REFERENCES mention_catalog(id) ON DELETE SET NULL")
+        # Preserve existing mentions and import them into the reusable catalog.
+        old_mentions = db.execute("SELECT DISTINCT name, description FROM mentions WHERE TRIM(name) <> ''").fetchall()
+        for mention in old_mentions:
+            db.execute(
+                "INSERT OR IGNORE INTO mention_catalog (name, description, active, created_at) VALUES (?, ?, 1, ?)",
+                (mention["name"], mention["description"], timestamp_now()),
+            )
+        db.execute(
+            "UPDATE mentions SET catalog_id = (SELECT mc.id FROM mention_catalog mc WHERE mc.name = mentions.name COLLATE NOCASE ORDER BY mc.id LIMIT 1) WHERE catalog_id IS NULL"
         )
         # Safe, additive migrations for databases created by earlier versions.
         catalog_columns = {row[1] for row in db.execute("PRAGMA table_info(program_catalog)").fetchall()}
@@ -663,7 +684,10 @@ def get_catalogs():
         spots = db.execute(
             "SELECT id, name, client, client_type, duration_sec, content_rating, requires_curtain FROM spot_catalog WHERE active = 1 ORDER BY name COLLATE NOCASE, id"
         ).fetchall()
-    return jsonify({"ok": True, "programs": program_items, "spots": [dict(row) for row in spots]})
+        mentions = db.execute(
+            "SELECT id, name, description FROM mention_catalog WHERE active = 1 ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+    return jsonify({"ok": True, "programs": program_items, "spots": [dict(row) for row in spots], "mentions": [dict(row) for row in mentions]})
 
 
 @app.post("/api/catalog/programs")
@@ -820,6 +844,70 @@ def archive_spot_catalog_item(item_id: int):
         before = row_snapshot(target, ("name", "client", "client_type", "duration_sec", "content_rating", "requires_curtain", "active"))
         db.execute("UPDATE spot_catalog SET active = 0 WHERE id = ? AND active = 1", (item_id,))
         audit_action(db, "archive", "spot_catalog", item_id, target["name"], before=before, after={**before, "active": False})
+    return jsonify({"ok": True})
+
+
+@app.post("/api/catalog/mentions")
+def create_mention_catalog_item():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        name = clean_text(data.get("name"), "nombre de la mención", 160)
+        description = clean_text(data.get("description", ""), "descripción", 1000, allow_empty=True)
+        with db_session() as db:
+            cur = db.execute(
+                "INSERT INTO mention_catalog (name, description, active, created_at) VALUES (?, ?, 1, ?)",
+                (name, description, timestamp_now()),
+            )
+            audit_action(db, "create", "mention_catalog", cur.lastrowid, name,
+                         after={"name": name, "description": description, "active": True})
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except sqlite3.IntegrityError:
+        return api_error("Esa mención ya existe en el catálogo.", 409)
+    except ValueError as exc:
+        return api_error(str(exc))
+
+
+@app.put("/api/catalog/mentions/<int:item_id>")
+def update_mention_catalog_item(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        name = clean_text(data.get("name"), "nombre de la mención", 160)
+        description = clean_text(data.get("description", ""), "descripción", 1000, allow_empty=True)
+        with db_session() as db:
+            target = db.execute("SELECT id, name, description, active FROM mention_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+            if not target:
+                return api_error("No se encontró la mención del catálogo.", 404)
+            before = row_snapshot(target, ("name", "description", "active"))
+            after = {"name": name, "description": description, "active": True}
+            db.execute("UPDATE mention_catalog SET name = ?, description = ? WHERE id = ?", (name, description, item_id))
+            if before != after:
+                audit_action(db, "update", "mention_catalog", item_id, name, before=before, after=after)
+    except sqlite3.IntegrityError:
+        return api_error("Ya existe una mención con ese nombre.", 409)
+    except ValueError as exc:
+        return api_error(str(exc))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/catalog/mentions/<int:item_id>")
+def archive_mention_catalog_item(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        target = db.execute("SELECT id, name, description, active FROM mention_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+        if not target:
+            return api_error("No se encontró la mención del catálogo.", 404)
+        before = row_snapshot(target, ("name", "description", "active"))
+        db.execute("UPDATE mention_catalog SET active = 0 WHERE id = ?", (item_id,))
+        audit_action(db, "archive", "mention_catalog", item_id, target["name"], before=before,
+                     after={**before, "active": False})
     return jsonify({"ok": True})
 
 
@@ -996,10 +1084,16 @@ def create_mention():
     try:
         program_id = int(data.get("program_id"))
         after_break_id = int(data.get("after_break_id"))
-        name = clean_text(data.get("name"), "nombre de la mención", 160)
-        description = clean_text(data.get("description", ""), "descripción", 1000, allow_empty=True)
+        catalog_id = int(data.get("catalog_id"))
         scheduled_time = valid_time(data.get("scheduled_time", ""), "hora deseada")
         with db_session() as db:
+            catalog_item = db.execute(
+                "SELECT id, name, description FROM mention_catalog WHERE id = ? AND active = 1", (catalog_id,)
+            ).fetchone()
+            if not catalog_item:
+                return api_error("Selecciona una mención válida del catálogo.")
+            name = catalog_item["name"]
+            description = catalog_item["description"]
             parent = db.execute(
                 "SELECT b.name AS break_name, p.title AS program_title, p.air_date FROM breaks b "
                 "JOIN programs p ON p.id = b.program_id WHERE b.id = ? AND p.id = ?",
@@ -1012,8 +1106,8 @@ def create_mention():
                 (program_id, after_break_id),
             ).fetchone()[0]
             cur = db.execute(
-                "INSERT INTO mentions (program_id, after_break_id, name, description, scheduled_time, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (program_id, after_break_id, name, description, scheduled_time, order, timestamp_now()),
+                "INSERT INTO mentions (program_id, after_break_id, catalog_id, name, description, scheduled_time, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (program_id, after_break_id, catalog_id, name, description, scheduled_time, order, timestamp_now()),
             )
             audit_action(db, "create", "mention", cur.lastrowid, name,
                          after={"program": parent["program_title"], "air_date": parent["air_date"],
@@ -1031,10 +1125,16 @@ def update_mention(item_id: int):
         return denied
     data = request.get_json(silent=True) or {}
     try:
-        name = clean_text(data.get("name"), "nombre de la mención", 160)
-        description = clean_text(data.get("description", ""), "descripción", 1000, allow_empty=True)
+        catalog_id = int(data.get("catalog_id"))
         scheduled_time = valid_time(data.get("scheduled_time", ""), "hora deseada")
         with db_session() as db:
+            catalog_item = db.execute(
+                "SELECT id, name, description FROM mention_catalog WHERE id = ? AND active = 1", (catalog_id,)
+            ).fetchone()
+            if not catalog_item:
+                return api_error("Selecciona una mención válida del catálogo.")
+            name = catalog_item["name"]
+            description = catalog_item["description"]
             row = db.execute("SELECT * FROM mentions WHERE id = ?", (item_id,)).fetchone()
             if not row:
                 return api_error("No se encontró la mención.", 404)
@@ -1042,8 +1142,8 @@ def update_mention(item_id: int):
                 return api_error("No se puede modificar una mención ya registrada.", 409)
             before = {"name": row["name"], "description": row["description"], "scheduled_time": row["scheduled_time"]}
             after = {"name": name, "description": description, "scheduled_time": scheduled_time}
-            db.execute("UPDATE mentions SET name = ?, description = ?, scheduled_time = ? WHERE id = ?",
-                       (name, description, scheduled_time, item_id))
+            db.execute("UPDATE mentions SET catalog_id = ?, name = ?, description = ?, scheduled_time = ? WHERE id = ?",
+                       (catalog_id, name, description, scheduled_time, item_id))
             if before != after:
                 audit_action(db, "update", "mention", item_id, name, before=before, after=after)
         return jsonify({"ok": True})
