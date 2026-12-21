@@ -420,3 +420,8 @@ body, .app-shell, .main-content {
 .spot-curtain { color:#873b18; background:#fff0df; border:1px solid #efc49d; }
 .catalog-check-option { display:flex !important; flex-direction:row !important; align-items:center; gap:9px; padding:10px 12px; border:1px solid #efc49d; border-radius:8px; background:#fff7ed; color:#81401f; }
 .catalog-check-option input { width:17px; height:17px; margin:0; }
+
+
+/* V3.19: catálogo reutilizable de menciones */
+.mention-catalog-panel { grid-column: 1 / -1; }
+#mentionCatalogDescription { min-height: 22px; padding: 8px 10px; border-radius: 7px; background: #f4f7fb; color: #617188; }
