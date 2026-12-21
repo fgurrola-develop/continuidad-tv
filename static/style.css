@@ -425,3 +425,7 @@ body, .app-shell, .main-content {
 /* V3.19: catálogo reutilizable de menciones */
 .mention-catalog-panel { grid-column: 1 / -1; }
 #mentionCatalogDescription { min-height: 22px; padding: 8px 10px; border-radius: 7px; background: #f4f7fb; color: #617188; }
+
+
+/* V3.20: distintivo de tipo de programa en la continuidad */
+.program-type { display: inline-flex; align-items: center; padding: 4px 8px; border-radius: 5px; background: #e7edf8; color: #294a78; font-size: 11px; font-weight: 800; letter-spacing: .02em; }
