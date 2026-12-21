@@ -1280,6 +1280,13 @@ def record_event():
             if not row:
                 db.rollback()
                 return api_error("No se encontró el elemento seleccionado.", 404)
+            if event_type == "mention_start":
+                parent_program = db.execute(
+                    "SELECT actual_start, actual_end FROM programs WHERE id = ?", (row["program_id"],)
+                ).fetchone()
+                if not parent_program or not parent_program["actual_start"] or parent_program["actual_end"]:
+                    db.rollback()
+                    return api_error("La mención solo puede registrarse mientras el programa está en transmisión.", 409)
             if row[column]:
                 db.rollback()
                 return api_error(f"Este registro ya tiene hora real: {row[column]}.", 409)
