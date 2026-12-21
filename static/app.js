@@ -1060,7 +1060,7 @@ if (IS_ADMIN) {
     }
     if (action === 'add-mention' || action === 'edit-mention') {
       const item = action === 'edit-mention' ? getMention(id) : null;
-      await loadCatalogs();
+      try { await loadCatalogs(); } catch (error) { return toast(error.message, 'error'); }
       const form = $('#mentionForm');
       form.reset();
       fillForm(form, item
