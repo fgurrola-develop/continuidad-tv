@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.18">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.19">
 </head>
 <body data-view="{{ view }}">
   <div class="app-shell">
@@ -22,7 +22,7 @@
       <a class="nav-item" href="/logout"><span class="nav-icon">⇄</span> Cambiar de usuario</a>
       <div class="sidebar-bottom">
         <div class="server-indicator"><span class="live-dot"></span><div><b>Servidor local</b><small id="serverStatus">Conectando...</small></div></div>
-        <div class="sidebar-version">{% if view == 'admin' %}MÓDULO DE ADMINISTRACIÓN{% else %}MÓDULO DE OPERACIÓN{% endif %} · 3.18</div>
+        <div class="sidebar-version">{% if view == 'admin' %}MÓDULO DE ADMINISTRACIÓN{% else %}MÓDULO DE OPERACIÓN{% endif %} · 3.19</div>
       </div>
     </aside>
 
@@ -131,8 +131,12 @@
     <form id="mentionForm" class="modal-card">
       <div class="modal-header"><div><div class="eyebrow">CONTINUIDAD ENTRE CORTES</div><h3 id="mentionDialogTitle">Agregar mención</h3></div><button type="button" class="close-button" data-close="mentionDialog">×</button></div>
       <input type="hidden" name="item_id"><input type="hidden" name="program_id"><input type="hidden" name="after_break_id">
-      <label>Nombre de la mención<input name="name" maxlength="160" required placeholder="Ej. Mención del patrocinador"></label>
-      <label>Texto / descripción <span class="optional">(opcional)</span><textarea name="description" maxlength="1000" rows="3" placeholder="Texto que debe leer o mencionar el conductor"></textarea></label>
+      <label>Buscar y seleccionar mención del catálogo
+        <select name="catalog_id" id="mentionCatalogSelect" required>
+          <option value="">Selecciona una mención guardada…</option>
+        </select>
+      </label>
+      <p class="form-help" id="mentionCatalogDescription">La descripción guardada aparecerá aquí al seleccionar una mención.</p>
       <label>Hora deseada<input name="scheduled_time" type="time" required></label>
       <p class="form-help">La mención aparecerá después del corte seleccionado y antes del siguiente corte.</p>
       <div class="modal-actions"><button type="button" class="secondary-button" data-close="mentionDialog">Cancelar</button><button class="primary-button" type="submit">Guardar mención</button></div>
@@ -207,6 +211,19 @@
           </label>
           <div class="catalog-list" id="spotCatalogList"><div class="loading-state">Cargando…</div></div>
         </section>
+        <section class="catalog-panel mention-catalog-panel">
+          <div class="catalog-panel-heading"><div><b>Menciones de continuidad</b><small>Guarda menciones frecuentes para seleccionarlas sin volver a escribirlas</small></div><span class="catalog-count" id="mentionCatalogCount">0</span></div>
+          <form id="mentionCatalogForm" class="catalog-form">
+            <input type="hidden" name="item_id">
+            <label>Nombre de la mención<input name="name" maxlength="160" required placeholder="Ej. Mención del patrocinador"></label>
+            <label>Texto / descripción <span class="optional">(opcional)</span><textarea name="description" maxlength="1000" rows="3" placeholder="Texto que debe leer o mencionar el conductor"></textarea></label>
+            <div class="catalog-form-actions"><button type="reset" class="secondary-button">Limpiar</button><button type="submit" class="primary-button" id="mentionCatalogSubmit">Agregar mención</button></div>
+          </form>
+          <label class="catalog-filter">Buscar en menciones guardadas
+            <input id="mentionCatalogFilter" type="search" placeholder="Filtrar por nombre o descripción…" autocomplete="off">
+          </label>
+          <div class="catalog-list" id="mentionCatalogList"><div class="loading-state">Cargando…</div></div>
+        </section>
       </div>
       <div class="modal-actions catalog-bottom-actions"><button type="button" class="primary-button" data-close="catalogDialog">Listo</button></div>
     </div>
@@ -265,6 +282,6 @@
   {% endif %}
 
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='app.js') }}?v=3.18"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=3.19"></script>
 </body>
 </html>
