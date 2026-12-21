@@ -126,7 +126,7 @@ function render() {
       <article class="program-card">
         <div class="program-header">
           <div class="time-block"><strong>${escapeHtml(p.scheduled_start)} – ${escapeHtml(p.scheduled_end)}</strong><small>HORARIO PROGRAMADO</small></div>
-          <div class="program-main"><div class="program-title">${escapeHtml(p.title)}</div><div class="program-meta"><span class="state-pill ${statusClass}">${statusText}</span><span>Inicio real: <b class="${p.actual_start ? 'actual-time' : ''}">${escapeHtml(timePart(p.actual_start))}</b></span><span>Fin real: <b class="${p.actual_end ? 'actual-time' : ''}">${escapeHtml(timePart(p.actual_end))}</b></span></div></div>
+          <div class="program-main"><div class="program-title">${escapeHtml(p.title)}</div><div class="program-flags">${p.program_content_rating ? `<b class="program-rating">CLASIFICACIÓN ${escapeHtml(p.program_content_rating)}</b>` : ''}${p.program_requires_curtain ? '<b class="program-curtain">⚠ REQUIERE CORTINILLA · CANAL 12 NO SE HACE RESPONSABLE</b>' : ''}</div><div class="program-meta"><span class="state-pill ${statusClass}">${statusText}</span><span>Inicio real: <b class="${p.actual_start ? 'actual-time' : ''}">${escapeHtml(timePart(p.actual_start))}</b></span><span>Fin real: <b class="${p.actual_end ? 'actual-time' : ''}">${escapeHtml(timePart(p.actual_end))}</b></span></div></div>
           <div class="program-actions">${programActions}</div>
         </div>
         ${breakHtml ? `<div class="breaks-wrap">${breakHtml}</div>` : `<div class="breaks-wrap"><div class="break-card"><span class="spot-name">${IS_ADMIN ? 'Este programa aún no tiene cortes.' : 'Este programa no tiene cortes asignados.'}</span></div></div>`}
@@ -392,7 +392,7 @@ function renderCatalogs() {
   $('#programCatalogCount').textContent = programs.length;
   $('#spotCatalogCount').textContent = spots.length;
   $('#programCatalogList').innerHTML = visiblePrograms.length ? visiblePrograms.map(item => `
-    <div class="catalog-item"><span class="catalog-item-name">${escapeHtml(item.title)}</span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-program" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-program" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${programs.length ? 'No hay programas que coincidan con la búsqueda.' : 'Todavía no hay programas guardados.'}</div>`;
+    <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.title)}</b><small>Clasificación: ${escapeHtml(item.content_rating || 'Sin definir')}${item.requires_curtain ? ' · ⚠ Requiere cortinilla' : ''}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-program" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-program" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${programs.length ? 'No hay programas que coincidan con la búsqueda.' : 'Todavía no hay programas guardados.'}</div>`;
   $('#spotCatalogList').innerHTML = visibleSpots.length ? visibleSpots.map(item => `
     <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.client || 'Sin cliente')} · ${escapeHtml(item.client_type || 'Local')} · ${Number(item.duration_sec || 0)} s · Clasificación: ${escapeHtml(item.content_rating || 'Sin definir')}${item.requires_curtain ? ' · ⚠ Cortinilla Canal 12' : ''}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-spot" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-spot" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${spots.length ? 'No hay spots que coincidan con la búsqueda.' : 'Todavía no hay spots guardados.'}</div>`;
   populateCatalogPickers();
@@ -780,7 +780,7 @@ if (IS_ADMIN) {
     event.preventDefault();
     const form = event.currentTarget;
     const itemId = form.elements.item_id.value;
-    const payload = { title: form.elements.title.value.trim() };
+    const payload = { title: form.elements.title.value.trim(), content_rating: form.elements.content_rating.value, requires_curtain: form.elements.requires_curtain.checked };
     try {
       await api(itemId ? `/api/catalog/programs/${itemId}` : '/api/catalog/programs', {
         method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
@@ -817,7 +817,8 @@ if (IS_ADMIN) {
     if (!item) return;
     if (button.dataset.catalogAction === 'edit-program') {
       const form = $('#programCatalogForm');
-      fillForm(form, { item_id: item.id, title: item.title });
+      fillForm(form, { item_id: item.id, title: item.title, content_rating: item.content_rating || '' });
+      form.elements.requires_curtain.checked = Boolean(item.requires_curtain);
       $('#programCatalogSubmit').textContent = 'Guardar cambios';
       form.elements.title.focus();
       return;
