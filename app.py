@@ -1028,7 +1028,7 @@ def create_spots_for_program(program_id: int):
             if not program:
                 return api_error("No se encontró el programa.", 404)
             catalog_item = db.execute(
-                "SELECT name, client, client_type, duration_sec FROM spot_catalog WHERE id = ? AND active = 1",
+                "SELECT name, client, client_type, duration_sec, content_rating, requires_curtain FROM spot_catalog WHERE id = ? AND active = 1",
                 (catalog_id,),
             ).fetchone()
             if not catalog_item:
@@ -1080,7 +1080,7 @@ def update_spot(item_id: int):
             return api_error("El color seleccionado no es válido.")
         with db_session() as db:
             catalog_item = db.execute(
-                "SELECT name, client, client_type, duration_sec FROM spot_catalog WHERE id = ? AND active = 1", (catalog_id,)
+                "SELECT name, client, client_type, duration_sec, content_rating, requires_curtain FROM spot_catalog WHERE id = ? AND active = 1", (catalog_id,)
             ).fetchone()
             if not catalog_item:
                 return api_error("Selecciona un spot válido del catálogo.")
