@@ -4,7 +4,7 @@ Aplicación web para organizar la continuidad diaria de un canal de televisión:
 
 ## Versión actual
 
-**3.14 — Reordenamiento de spots por corte**
+**3.19 — Catálogo reutilizable de menciones**
 
 ### Funcionalidades
 
