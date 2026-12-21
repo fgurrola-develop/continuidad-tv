@@ -160,6 +160,10 @@ def init_db() -> None:
         catalog_columns = {row[1] for row in db.execute("PRAGMA table_info(program_catalog)").fetchall()}
         if "break_template" not in catalog_columns:
             db.execute("ALTER TABLE program_catalog ADD COLUMN break_template TEXT NOT NULL DEFAULT '[]'")
+        if "content_rating" not in catalog_columns:
+            db.execute("ALTER TABLE program_catalog ADD COLUMN content_rating TEXT NOT NULL DEFAULT ''")
+        if "requires_curtain" not in catalog_columns:
+            db.execute("ALTER TABLE program_catalog ADD COLUMN requires_curtain INTEGER NOT NULL DEFAULT 0")
         event_columns = {row[1] for row in db.execute("PRAGMA table_info(event_log)").fetchall()}
         if "user_id" not in event_columns:
             db.execute("ALTER TABLE event_log ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
@@ -501,7 +505,7 @@ def get_day():
 
     with db_session() as db:
         programs = db.execute(
-            "SELECT * FROM programs WHERE air_date = ? ORDER BY scheduled_start, sort_order, id", (air_date,)
+            "SELECT p.*, pc.content_rating AS program_content_rating, pc.requires_curtain AS program_requires_curtain FROM programs p LEFT JOIN program_catalog pc ON pc.id = p.catalog_id WHERE p.air_date = ? ORDER BY p.scheduled_start, p.sort_order, p.id", (air_date,)
         ).fetchall()
         payload = []
         for program in programs:
@@ -631,7 +635,7 @@ def get_catalogs():
         return denied
     with db_session() as db:
         programs = db.execute(
-            "SELECT id, title, break_template FROM program_catalog WHERE active = 1 ORDER BY title COLLATE NOCASE"
+            "SELECT id, title, break_template, content_rating, requires_curtain FROM program_catalog WHERE active = 1 ORDER BY title COLLATE NOCASE"
         ).fetchall()
         program_items = []
         for row in programs:
@@ -655,13 +659,17 @@ def create_program_catalog_item():
     data = request.get_json(silent=True) or {}
     try:
         title = clean_text(data.get("title"), "nombre del programa")
+        content_rating = str(data.get("content_rating") or "")
+        if content_rating not in {"", "AA", "A", "B", "B15", "C", "D"}:
+            raise ValueError("Selecciona una clasificación válida.")
+        requires_curtain = 1 if data.get("requires_curtain") in (True, 1, "1", "true", "on") else 0
         with db_session() as db:
             cur = db.execute(
-                "INSERT INTO program_catalog (title, active, created_at) VALUES (?, 1, ?)",
-                (title, timestamp_now()),
+                "INSERT INTO program_catalog (title, content_rating, requires_curtain, active, created_at) VALUES (?, ?, ?, 1, ?)",
+                (title, content_rating, requires_curtain, timestamp_now()),
             )
             audit_action(db, "create", "program_catalog", cur.lastrowid, title,
-                         after={"title": title, "active": True})
+                         after={"title": title, "content_rating": content_rating, "requires_curtain": bool(requires_curtain), "active": True})
             return jsonify({"ok": True, "id": cur.lastrowid}), 201
     except sqlite3.IntegrityError:
         return api_error("Ese programa ya existe en el catálogo.", 409)
@@ -677,13 +685,17 @@ def update_program_catalog_item(item_id: int):
     data = request.get_json(silent=True) or {}
     try:
         title = clean_text(data.get("title"), "nombre del programa")
+        content_rating = str(data.get("content_rating") or "")
+        if content_rating not in {"", "AA", "A", "B", "B15", "C", "D"}:
+            raise ValueError("Selecciona una clasificación válida.")
+        requires_curtain = 1 if data.get("requires_curtain") in (True, 1, "1", "true", "on") else 0
         with db_session() as db:
-            target = db.execute("SELECT id, title, active FROM program_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+            target = db.execute("SELECT id, title, content_rating, requires_curtain, active FROM program_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
             if not target:
                 return api_error("No se encontró el programa del catálogo.", 404)
-            before = row_snapshot(target, ("title", "active"))
-            after = {"title": title, "active": True}
-            db.execute("UPDATE program_catalog SET title = ? WHERE id = ? AND active = 1", (title, item_id))
+            before = row_snapshot(target, ("title", "content_rating", "requires_curtain", "active"))
+            after = {"title": title, "content_rating": content_rating, "requires_curtain": bool(requires_curtain), "active": True}
+            db.execute("UPDATE program_catalog SET title = ?, content_rating = ?, requires_curtain = ? WHERE id = ? AND active = 1", (title, content_rating, requires_curtain, item_id))
             if before != after:
                 audit_action(db, "update", "program_catalog", item_id, title, before=before, after=after)
     except sqlite3.IntegrityError:
