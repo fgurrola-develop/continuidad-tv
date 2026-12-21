@@ -86,6 +86,7 @@ function render() {
         <div class="spot-row spot-color-${escapeHtml(s.color || 'default')}">
           <span class="spot-name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
           <span class="spot-client">${escapeHtml(s.client || '—')} · ${escapeHtml(s.client_type || 'Local')}</span>
+          <span class="spot-flags">${s.content_rating ? `<b class="spot-rating">Clasificación ${escapeHtml(s.content_rating)}</b>` : ''}${s.requires_curtain ? '<b class="spot-curtain">⚠ REQUIERE CORTINILLA · CANAL 12 NO SE HACE RESPONSABLE</b>' : ''}</span>
           <span class="spot-actions">
             <span class="spot-duration">${durationLabel(s.duration_sec)}</span>
             ${IS_ADMIN ? `<button class="text-action spot-move" data-action="move-spot-up" data-id="${s.id}" data-break-id="${b.id}" aria-label="Mover ${escapeHtml(s.name)} arriba" title="Mover arriba" ${sIndex === 0 ? 'disabled' : ''}>↑</button><button class="text-action spot-move" data-action="move-spot-down" data-id="${s.id}" data-break-id="${b.id}" aria-label="Mover ${escapeHtml(s.name)} abajo" title="Mover abajo" ${sIndex === b.spots.length - 1 ? 'disabled' : ''}>↓</button><button class="text-action" data-action="edit-spot" data-id="${s.id}">Editar</button><button class="text-action" data-action="delete-spot" data-id="${s.id}" title="Eliminar spot">Eliminar</button>` : ''}
@@ -222,7 +223,7 @@ const pickerConfig = {
     hint: '#spotCatalogHint', wrapper: '#spotPicker',
     items: () => state.catalogs.spots,
     label: item => `${item.name}${item.client ? ` · ${item.client}` : ''} · ${item.client_type || 'Local'} · ${Number(item.duration_sec || 0)} s`,
-    search: item => `${item.name} ${item.client || ''} ${item.client_type || 'Local'} ${item.duration_sec || ''}`,
+    search: item => `${item.name} ${item.client || ''} ${item.client_type || 'Local'} ${item.content_rating || ''} ${item.duration_sec || ''}`,
     empty: 'No se encontraron spots. Prueba con el nombre o cliente.'
   }
 };
@@ -387,13 +388,13 @@ function renderCatalogs() {
   const programQuery = normalizeSearch($('#programCatalogFilter')?.value || '');
   const spotQuery = normalizeSearch($('#spotCatalogFilter')?.value || '');
   const visiblePrograms = programs.filter(item => normalizeSearch(item.title).includes(programQuery));
-  const visibleSpots = spots.filter(item => normalizeSearch(`${item.name} ${item.client || ''} ${item.client_type || 'Local'} ${item.duration_sec || ''}`).includes(spotQuery));
+  const visibleSpots = spots.filter(item => normalizeSearch(`${item.name} ${item.client || ''} ${item.client_type || 'Local'} ${item.content_rating || ''} ${item.duration_sec || ''}`).includes(spotQuery));
   $('#programCatalogCount').textContent = programs.length;
   $('#spotCatalogCount').textContent = spots.length;
   $('#programCatalogList').innerHTML = visiblePrograms.length ? visiblePrograms.map(item => `
     <div class="catalog-item"><span class="catalog-item-name">${escapeHtml(item.title)}</span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-program" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-program" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${programs.length ? 'No hay programas que coincidan con la búsqueda.' : 'Todavía no hay programas guardados.'}</div>`;
   $('#spotCatalogList').innerHTML = visibleSpots.length ? visibleSpots.map(item => `
-    <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.client || 'Sin cliente')} · ${escapeHtml(item.client_type || 'Local')} · ${Number(item.duration_sec || 0)} s</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-spot" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-spot" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${spots.length ? 'No hay spots que coincidan con la búsqueda.' : 'Todavía no hay spots guardados.'}</div>`;
+    <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.client || 'Sin cliente')} · ${escapeHtml(item.client_type || 'Local')} · ${Number(item.duration_sec || 0)} s · Clasificación: ${escapeHtml(item.content_rating || 'Sin definir')}${item.requires_curtain ? ' · ⚠ Cortinilla Canal 12' : ''}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-spot" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-spot" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${spots.length ? 'No hay spots que coincidan con la búsqueda.' : 'Todavía no hay spots guardados.'}</div>`;
   populateCatalogPickers();
 }
 
@@ -797,6 +798,7 @@ if (IS_ADMIN) {
     const payload = {
       name: form.elements.name.value.trim(), client: form.elements.client.value.trim(),
       client_type: form.elements.client_type.value, duration_sec: form.elements.duration_sec.value,
+      content_rating: form.elements.content_rating.value, requires_curtain: form.elements.requires_curtain.checked,
     };
     try {
       await api(itemId ? `/api/catalog/spots/${itemId}` : '/api/catalog/spots', {
@@ -836,7 +838,8 @@ if (IS_ADMIN) {
     if (!item) return;
     if (button.dataset.catalogAction === 'edit-spot') {
       const form = $('#spotCatalogForm');
-      fillForm(form, { item_id: item.id, name: item.name, client: item.client, client_type: item.client_type || "Local", duration_sec: item.duration_sec });
+      fillForm(form, { item_id: item.id, name: item.name, client: item.client, client_type: item.client_type || "Local", duration_sec: item.duration_sec, content_rating: item.content_rating || "" });
+      form.elements.requires_curtain.checked = Boolean(item.requires_curtain);
       $('#spotCatalogSubmit').textContent = 'Guardar cambios';
       form.elements.name.focus();
       return;
