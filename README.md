@@ -176,3 +176,11 @@ pip install -r requirements.txt
 - Registra nombre, descripción, hora deseada y hora real con Enter.
 - El administrador puede editar o eliminar menciones antes de registrarlas.
 - Se auditan altas, cambios, eliminaciones y registros de transmisión.
+
+
+## Versión 3.19 — catálogo de menciones reutilizables
+- Agrega un catálogo permanente de menciones con nombre y descripción.
+- Al programar una mención entre cortes, el administrador la busca y selecciona; la descripción se completa desde el catálogo.
+- La hora deseada y la hora real siguen siendo propias de cada aparición en la continuidad.
+- Las menciones existentes se incorporan automáticamente al catálogo durante la migración, sin borrar registros ni horas reales.
+- El catálogo permite crear, editar y archivar menciones; archivar no elimina las apariciones históricas.
