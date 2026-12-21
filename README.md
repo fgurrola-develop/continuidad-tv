@@ -184,3 +184,9 @@ pip install -r requirements.txt
 - La hora deseada y la hora real siguen siendo propias de cada aparición en la continuidad.
 - Las menciones existentes se incorporan automáticamente al catálogo durante la migración, sin borrar registros ni horas reales.
 - El catálogo permite crear, editar y archivar menciones; archivar no elimina las apariciones históricas.
+
+
+## Versión 3.20 — tipo de programa
+- Añade el campo opcional Tipo de programa al catálogo, con las opciones Programa Mixto y Programa de Opinión.
+- El tipo se guarda por programa, se incluye en la API de continuidad y se muestra en la cabecera del programa junto a la clasificación y al aviso de cortinilla.
+- La migración añade el campo sin alterar registros anteriores; los programas existentes quedan como Sin especificar hasta que se editen.
