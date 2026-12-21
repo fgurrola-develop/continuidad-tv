@@ -7,7 +7,7 @@ const localDate = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const state = { programs: [], catalogs: { programs: [], spots: [] }, users: [], auditEntries: [], selectedBreakId: null, date: localDate(), refreshing: false };
+const state = { programs: [], catalogs: { programs: [], spots: [] }, users: [], auditEntries: [], selectedBreakId: null, selectedMentionId: null, date: localDate(), refreshing: false };
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const timePart = (value) => value ? String(value).slice(11, 16) : '—';
@@ -51,6 +51,9 @@ function getBreak(id) {
 }
 function getSpot(id) {
   return state.programs.flatMap(p => p.breaks || []).flatMap(b => b.spots || []).find(item => item.id === Number(id));
+}
+function getMention(id) {
+  return state.programs.flatMap(p => p.mentions || []).find(item => item.id === Number(id));
 }
 
 function render() {
@@ -106,6 +109,15 @@ function render() {
         : `<span class="state-pill ${bClass}">${bText}</span>
            ${b.actual_start ? enterTime : `<button class="mini-button record" data-action="record-break" data-id="${b.id}">Registrar corte · ENTER</button>`}`;
 
+      const mentionsHtml = (p.mentions || []).filter(m => m.after_break_id === b.id).map(m => `
+        <div class="mention-card ${state.selectedMentionId === m.id ? 'selected' : ''}" ${IS_OPERATOR ? `data-mention-card="${m.id}" tabindex="0" role="button" aria-label="Seleccionar mención ${escapeHtml(m.name)}"` : ''}>
+          <div class="mention-main"><span class="mention-tag">MENCIÓN</span><strong>${escapeHtml(m.name)}</strong><span class="mention-time">HORA DESEADA: ${escapeHtml(m.scheduled_time)}</span>
+            ${m.description ? `<p>${escapeHtml(m.description)}</p>` : ''}
+            <span class="${m.actual_time ? 'break-enter-time' : 'break-enter-pending'}">${m.actual_time ? `ENTER: ${escapeHtml(timePartSeconds(m.actual_time))}` : 'ENTER: PENDIENTE'}</span>
+          </div>
+          <div class="mention-actions">${IS_ADMIN ? `<button class="mini-button" data-action="edit-mention" data-id="${m.id}">Editar</button><button class="text-action" data-action="delete-mention" data-id="${m.id}">Eliminar</button>` : (!m.actual_time ? `<button class="mini-button record" data-action="record-mention" data-id="${m.id}">Registrar mención · ENTER</button>` : '<span class="state-pill done">REGISTRADA</span>')}</div>
+        </div>`).join('');
+
       return `
         <div class="break-card ${isSelected ? 'selected' : ''}" ${IS_OPERATOR ? `data-break-card="${b.id}" tabindex="0" role="button" aria-label="Seleccionar ${escapeHtml(b.name)}"` : ''}>
           <div class="break-top">
@@ -113,11 +125,12 @@ function render() {
             <div class="break-tools">${breakTools}</div>
           </div>
           <div class="spots-list">${spotHtml || '<div class="spot-row"><span class="spot-name">Sin spots asignados a este corte.</span><span></span><span></span></div>'}</div>
-          ${IS_ADMIN ? `<button class="add-spot" data-action="add-spot" data-id="${b.id}">＋ Agregar spot a este corte</button>` : ''}
+          ${IS_ADMIN ? `<button class="add-spot" data-action="add-spot" data-id="${b.id}">＋ Agregar spot a este corte</button><button class="add-mention" data-action="add-mention" data-id="${p.id}" data-break-id="${b.id}">＋ Mención después de este corte</button>` : ''}
+          ${mentionsHtml}
         </div>`;
     }).join('');
 
-    const allBreaksRecorded = (p.breaks || []).every(item => Boolean(item.actual_start));
+    const allBreaksRecorded = (p.breaks || []).every(item => Boolean(item.actual_start)) && (p.mentions || []).every(item => Boolean(item.actual_time));
     const programActions = IS_ADMIN
       ? `<button class="mini-button" data-action="edit-program" data-id="${p.id}">Editar programa</button><button class="mini-button" data-action="add-break" data-id="${p.id}">＋ Corte</button>`
       : `${!p.actual_start ? `<button class="mini-button record" data-action="program-start" data-id="${p.id}">Registrar entrada</button>` : ''}${p.actual_start && !p.actual_end && allBreaksRecorded ? `<button class="mini-button record program-finish" data-action="program-end" data-id="${p.id}">FIN DEL PROGRAMA · ENTER</button>` : ''}`;
@@ -622,15 +635,31 @@ if (IS_OPERATOR) {
       if (action === 'program-start') return record('program_start', id);
       if (action === 'program-end') return record('program_end', id);
       if (action === 'record-break') return record('break_start', id);
+      if (action === 'record-mention') return record('mention_start', id);
+    }
+    const mentionCard = event.target.closest('[data-mention-card]');
+    if (mentionCard) {
+      state.selectedMentionId = Number(mentionCard.dataset.mentionCard);
+      state.selectedBreakId = null;
+      render();
+      return;
     }
     const card = event.target.closest('[data-break-card]');
     if (card) {
       state.selectedBreakId = Number(card.dataset.breakCard);
+      state.selectedMentionId = null;
       render();
     }
   });
 
   $('#scheduleList').addEventListener('keydown', (event) => {
+    if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-mention-card]')) {
+      event.preventDefault();
+      state.selectedMentionId = Number(event.target.dataset.mentionCard);
+      state.selectedBreakId = null;
+      render();
+      return;
+    }
     if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-break-card]')) {
       const id = Number(event.target.dataset.breakCard);
       if (state.selectedBreakId !== id) {
@@ -647,6 +676,14 @@ if (IS_OPERATOR) {
     if (document.querySelector('dialog[open]')) return;
     const tag = document.activeElement?.tagName?.toLowerCase();
     if (['input', 'textarea', 'select', 'button', 'a'].includes(tag) || document.activeElement?.isContentEditable) return;
+    if (state.selectedMentionId) {
+      const mention = getMention(state.selectedMentionId);
+      if (mention && !mention.actual_time) {
+        event.preventDefault();
+        record('mention_start', mention.id);
+        return;
+      }
+    }
     if (state.selectedBreakId) {
       const br = getBreak(state.selectedBreakId);
       if (br && !br.actual_start) {
@@ -655,7 +692,7 @@ if (IS_OPERATOR) {
         return;
       }
     }
-    // Después de registrar el último corte, el siguiente ENTER finaliza el programa.
+    // Después de registrar cortes y menciones, el siguiente ENTER finaliza el programa.
     const selectedProgram = state.programs.find(program =>
       (program.breaks || []).some(item => item.id === state.selectedBreakId)
     );
@@ -887,6 +924,23 @@ if (IS_ADMIN) {
     } catch (error) { toast(error.message, 'error'); }
   });
 
+  $('#mentionForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const itemId = form.elements.item_id.value;
+    const payload = { program_id: form.elements.program_id.value, after_break_id: form.elements.after_break_id.value,
+      name: form.elements.name.value.trim(), description: form.elements.description.value.trim(),
+      scheduled_time: form.elements.scheduled_time.value };
+    try {
+      await api(itemId ? `/api/mentions/${itemId}` : '/api/mentions', {
+        method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      });
+      closeDialog('mentionDialog');
+      toast(itemId ? 'Mención actualizada.' : 'Mención agregada a la continuidad.');
+      await loadDay(true);
+    } catch (error) { toast(error.message, 'error'); }
+  });
+
   $('#breakForm').addEventListener('submit', async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -944,6 +998,17 @@ if (IS_ADMIN) {
       setCatalogPickerValue('program', item.catalog_id);
       $('#programDialogTitle').textContent = 'Editar programa';
       openDialog('programDialog');
+      return;
+    }
+    if (action === 'add-mention' || action === 'edit-mention') {
+      const item = action === 'edit-mention' ? getMention(id) : null;
+      const form = $('#mentionForm');
+      form.reset();
+      fillForm(form, item
+        ? { item_id: item.id, program_id: item.program_id, after_break_id: item.after_break_id, name: item.name, description: item.description, scheduled_time: item.scheduled_time }
+        : { item_id: '', program_id: id, after_break_id: actionButton.dataset.breakId, name: '', description: '', scheduled_time: '' });
+      $('#mentionDialogTitle').textContent = item ? 'Editar mención' : 'Agregar mención';
+      openDialog('mentionDialog');
       return;
     }
     if (action === 'add-break' || action === 'edit-break') {
@@ -1006,6 +1071,12 @@ if (IS_ADMIN) {
 
     if (action.startsWith('delete-')) {
       const type = action.slice(7);
+      if (type === 'mention') {
+        if (!confirm('¿Eliminar esta mención?')) return;
+        try { await api(`/api/mentions/${id}`, { method: 'DELETE' }); toast('Mención eliminada.'); await loadDay(true); }
+        catch (error) { toast(error.message, 'error'); }
+        return;
+      }
       const label = type === 'program' ? 'programa y sus cortes/spots' : type === 'break' ? 'corte y sus spots' : 'spot';
       if (!confirm(`¿Eliminar este ${label}? Esta acción no se puede deshacer.`)) return;
       try {
