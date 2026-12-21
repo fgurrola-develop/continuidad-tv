@@ -449,7 +449,7 @@ function auditActionLabel(action) {
 function auditEntityLabel(type) {
   const labels = {
     user: 'Usuario', program_catalog: 'Programa del catálogo', spot_catalog: 'Spot del catálogo',
-    program: 'Programa de la continuidad', break: 'Corte comercial', spot: 'Spot del corte', session: 'Sesión'
+    program: 'Programa de la continuidad', break: 'Corte comercial', spot: 'Spot del corte', mention: 'Mención de continuidad', session: 'Sesión'
   };
   return labels[type] || type;
 }
@@ -699,7 +699,8 @@ if (IS_OPERATOR) {
     const eligible = [selectedProgram, ...state.programs].filter((program, index, list) =>
       program && list.findIndex(item => item?.id === program.id) === index &&
       program.actual_start && !program.actual_end &&
-      (program.breaks || []).every(item => Boolean(item.actual_start))
+      (program.breaks || []).every(item => Boolean(item.actual_start)) &&
+      (program.mentions || []).every(item => Boolean(item.actual_time))
     );
     if (eligible.length) {
       event.preventDefault();
