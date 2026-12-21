@@ -1140,15 +1140,15 @@ def update_mention(item_id: int):
                 return api_error("No se encontró la mención.", 404)
             if row["actual_time"]:
                 return api_error("No se puede modificar una mención ya registrada.", 409)
-            before = {"name": row["name"], "description": row["description"], "scheduled_time": row["scheduled_time"]}
-            after = {"name": name, "description": description, "scheduled_time": scheduled_time}
+            before = {"catalog_id": row["catalog_id"], "name": row["name"], "description": row["description"], "scheduled_time": row["scheduled_time"]}
+            after = {"catalog_id": catalog_id, "name": name, "description": description, "scheduled_time": scheduled_time}
             db.execute("UPDATE mentions SET catalog_id = ?, name = ?, description = ?, scheduled_time = ? WHERE id = ?",
                        (catalog_id, name, description, scheduled_time, item_id))
             if before != after:
                 audit_action(db, "update", "mention", item_id, name, before=before, after=after)
         return jsonify({"ok": True})
-    except ValueError as exc:
-        return api_error(str(exc))
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Revisa los datos de la mención.")
 
 
 @app.delete("/api/mentions/<int:item_id>")
