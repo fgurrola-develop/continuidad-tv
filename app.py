@@ -76,6 +76,17 @@ def init_db() -> None:
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS mentions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                program_id INTEGER NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+                after_break_id INTEGER NOT NULL REFERENCES breaks(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                scheduled_time TEXT NOT NULL,
+                actual_time TEXT,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS spots (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 break_id INTEGER NOT NULL REFERENCES breaks(id) ON DELETE CASCADE,
@@ -513,13 +524,17 @@ def get_day():
                 "SELECT * FROM breaks WHERE program_id = ? ORDER BY scheduled_time, sort_order, id",
                 (program["id"],),
             ).fetchall()
+            mention_items = [dict(row) for row in db.execute(
+                "SELECT * FROM mentions WHERE program_id = ? ORDER BY scheduled_time, sort_order, id",
+                (program["id"],),
+            ).fetchall()]
             break_items = []
             for item in breaks:
                 spots = db.execute(
                     "SELECT * FROM spots WHERE break_id = ? ORDER BY sort_order, id", (item["id"],)
                 ).fetchall()
                 break_items.append({**dict(item), "spots": [dict(spot) for spot in spots]})
-            payload.append({**dict(program), "breaks": break_items})
+            payload.append({**dict(program), "breaks": break_items, "mentions": mention_items})
     return jsonify({"ok": True, "date": air_date, "programs": payload})
 
 
@@ -971,6 +986,87 @@ def update_break(item_id: int):
         return api_error(str(exc))
 
 
+
+@app.post("/api/mentions")
+def create_mention():
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        program_id = int(data.get("program_id"))
+        after_break_id = int(data.get("after_break_id"))
+        name = clean_text(data.get("name"), "nombre de la mención", 160)
+        description = clean_text(data.get("description", ""), "descripción", 1000, allow_empty=True)
+        scheduled_time = valid_time(data.get("scheduled_time", ""), "hora deseada")
+        with db_session() as db:
+            parent = db.execute(
+                "SELECT b.name AS break_name, p.title AS program_title, p.air_date FROM breaks b "
+                "JOIN programs p ON p.id = b.program_id WHERE b.id = ? AND p.id = ?",
+                (after_break_id, program_id),
+            ).fetchone()
+            if not parent:
+                return api_error("El corte seleccionado no pertenece al programa.", 400)
+            order = db.execute(
+                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM mentions WHERE program_id = ? AND after_break_id = ?",
+                (program_id, after_break_id),
+            ).fetchone()[0]
+            cur = db.execute(
+                "INSERT INTO mentions (program_id, after_break_id, name, description, scheduled_time, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (program_id, after_break_id, name, description, scheduled_time, order, timestamp_now()),
+            )
+            audit_action(db, "create", "mention", cur.lastrowid, name,
+                         after={"program": parent["program_title"], "air_date": parent["air_date"],
+                                "after_break": parent["break_name"], "name": name,
+                                "description": description, "scheduled_time": scheduled_time})
+        return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except (ValueError, TypeError) as exc:
+        return api_error(str(exc) or "Revisa los datos de la mención.")
+
+
+@app.put("/api/mentions/<int:item_id>")
+def update_mention(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        name = clean_text(data.get("name"), "nombre de la mención", 160)
+        description = clean_text(data.get("description", ""), "descripción", 1000, allow_empty=True)
+        scheduled_time = valid_time(data.get("scheduled_time", ""), "hora deseada")
+        with db_session() as db:
+            row = db.execute("SELECT * FROM mentions WHERE id = ?", (item_id,)).fetchone()
+            if not row:
+                return api_error("No se encontró la mención.", 404)
+            if row["actual_time"]:
+                return api_error("No se puede modificar una mención ya registrada.", 409)
+            before = {"name": row["name"], "description": row["description"], "scheduled_time": row["scheduled_time"]}
+            after = {"name": name, "description": description, "scheduled_time": scheduled_time}
+            db.execute("UPDATE mentions SET name = ?, description = ?, scheduled_time = ? WHERE id = ?",
+                       (name, description, scheduled_time, item_id))
+            if before != after:
+                audit_action(db, "update", "mention", item_id, name, before=before, after=after)
+        return jsonify({"ok": True})
+    except ValueError as exc:
+        return api_error(str(exc))
+
+
+@app.delete("/api/mentions/<int:item_id>")
+def delete_mention(item_id: int):
+    denied = require_api_role("admin")
+    if denied:
+        return denied
+    with db_session() as db:
+        row = db.execute("SELECT id, name, actual_time FROM mentions WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            return api_error("No se encontró la mención.", 404)
+        if row["actual_time"]:
+            return api_error("No se puede eliminar una mención ya registrada.", 409)
+        audit_action(db, "delete", "mention", item_id, row["name"], before=dict(row))
+        db.execute("DELETE FROM mentions WHERE id = ?", (item_id,))
+    return jsonify({"ok": True})
+
+
 @app.post("/api/spots")
 def create_spot():
     denied = require_api_role("admin")
@@ -1170,13 +1266,13 @@ def record_event():
         target_id = int(data.get("target_id"))
     except (TypeError, ValueError) as exc:
         return api_error(str(exc) or "El registro seleccionado no es válido.")
-    if event_type not in {"program_start", "program_end", "break_start"}:
+    if event_type not in {"program_start", "program_end", "break_start", "mention_start"}:
         return api_error("Tipo de registro no válido.")
 
     now = timestamp_now()
-    column = {"program_start": "actual_start", "program_end": "actual_end", "break_start": "actual_start"}[event_type]
-    table = "breaks" if event_type == "break_start" else "programs"
-    label = {"program_start": "Entrada de programa", "program_end": "Fin de programa", "break_start": "Entrada de corte"}[event_type]
+    column = {"program_start": "actual_start", "program_end": "actual_end", "break_start": "actual_start", "mention_start": "actual_time"}[event_type]
+    table = "mentions" if event_type == "mention_start" else ("breaks" if event_type == "break_start" else "programs")
+    label = {"program_start": "Entrada de programa", "program_end": "Fin de programa", "break_start": "Entrada de corte", "mention_start": "Entrada de mención"}[event_type]
     try:
         with db_session() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -1195,10 +1291,14 @@ def record_event():
                     "SELECT COUNT(*) FROM breaks WHERE program_id = ? AND actual_start IS NULL",
                     (target_id,),
                 ).fetchone()[0]
-                if pending_breaks:
+                pending_mentions = db.execute(
+                    "SELECT COUNT(*) FROM mentions WHERE program_id = ? AND actual_time IS NULL",
+                    (target_id,),
+                ).fetchone()[0]
+                if pending_breaks or pending_mentions:
                     db.rollback()
                     return api_error(
-                        f"No puedes finalizar el programa: todavía faltan {pending_breaks} corte(s) por registrar.",
+                        f"No puedes finalizar el programa: faltan {pending_breaks} corte(s) y {pending_mentions} mención(es) por registrar.",
                         409,
                     )
             db.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (now, target_id))
@@ -1209,8 +1309,9 @@ def record_event():
             entity_label = row["title"] if table == "programs" else row["name"]
             before = {column: None}
             after = {column: now}
-            audit_action(db, "record", "program" if table == "programs" else "break",
-                         target_id, entity_label, before=before, after=after, actor=user)
+            entity_type = "program" if table == "programs" else ("mention" if table == "mentions" else "break")
+            audit_action(db, "record", entity_type, target_id, entity_label,
+                         before=before, after=after, actor=user)
             db.commit()
         return jsonify({"ok": True, "recorded_at": now, "message": f"{label} registrada."})
     except sqlite3.Error:
