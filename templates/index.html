@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.17">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.18">
 </head>
 <body data-view="{{ view }}">
   <div class="app-shell">
@@ -124,6 +124,18 @@
       <label>Nombre del corte<input name="name" maxlength="160" value="Corte comercial" required></label>
       <label>Horario deseado de entrada<input name="scheduled_time" type="time" required></label>
       <div class="modal-actions"><button type="button" class="secondary-button" data-close="breakDialog">Cancelar</button><button class="primary-button" type="submit">Guardar corte</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="mentionDialog" class="modal">
+    <form id="mentionForm" class="modal-card">
+      <div class="modal-header"><div><div class="eyebrow">CONTINUIDAD ENTRE CORTES</div><h3 id="mentionDialogTitle">Agregar mención</h3></div><button type="button" class="close-button" data-close="mentionDialog">×</button></div>
+      <input type="hidden" name="item_id"><input type="hidden" name="program_id"><input type="hidden" name="after_break_id">
+      <label>Nombre de la mención<input name="name" maxlength="160" required placeholder="Ej. Mención del patrocinador"></label>
+      <label>Texto / descripción <span class="optional">(opcional)</span><textarea name="description" maxlength="1000" rows="3" placeholder="Texto que debe leer o mencionar el conductor"></textarea></label>
+      <label>Hora deseada<input name="scheduled_time" type="time" required></label>
+      <p class="form-help">La mención aparecerá después del corte seleccionado y antes del siguiente corte.</p>
+      <div class="modal-actions"><button type="button" class="secondary-button" data-close="mentionDialog">Cancelar</button><button class="primary-button" type="submit">Guardar mención</button></div>
     </form>
   </dialog>
 
@@ -253,6 +265,6 @@
   {% endif %}
 
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='app.js') }}?v=3.17"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=3.18"></script>
 </body>
 </html>
