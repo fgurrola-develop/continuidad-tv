@@ -155,3 +155,10 @@ pip install -r requirements.txt
 - Se conserva el catálogo, cliente, tipo de cliente, duración y color elegido.
 - Cada aparición queda registrada individualmente en la bitácora de auditoría.
 - La operación se valida en el servidor y se guarda en una sola transacción; no permite seleccionar cortes de otro programa.
+
+
+## Versión 3.16 — clasificación y cortinilla de responsabilidad
+- Cada spot del catálogo permite registrar clasificación de contenido: AA, A, B, B15, C o D, o dejarla sin definir.
+- Se puede marcar si el spot requiere la cortinilla de responsabilidad del Canal 12.
+- La clasificación y la advertencia se copian a cada corte donde se agrega el spot y se muestran también al operador.
+- La cortinilla es únicamente una indicación visual; no crea ni transmite un spot adicional.
