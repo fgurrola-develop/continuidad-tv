@@ -392,3 +392,12 @@ body, .app-shell, .main-content {
 /* Controles para cambiar el orden de spots dentro de cada corte. */
 .spot-actions .spot-move { font-size: 16px; font-weight: 800; line-height: 1; min-width: 25px; padding: 2px 5px; border-radius: 5px; }
 .spot-actions .spot-move:disabled { opacity: .25; cursor: not-allowed; }
+
+
+/* V3.16: clasificación de contenido y aviso de cortinilla Canal 12 */
+.spot-flags { display:flex; flex-wrap:wrap; align-items:center; gap:5px; min-width:0; }
+.spot-rating,.spot-curtain { display:inline-flex; align-items:center; border-radius:5px; padding:3px 7px; font-size:10px; line-height:1.3; font-weight:800; }
+.spot-rating { color:#274f80; background:#e5efff; border:1px solid #c6d9f4; }
+.spot-curtain { color:#873b18; background:#fff0df; border:1px solid #efc49d; }
+.catalog-check-option { display:flex !important; flex-direction:row !important; align-items:center; gap:9px; padding:10px 12px; border:1px solid #efc49d; border-radius:8px; background:#fff7ed; color:#81401f; }
+.catalog-check-option input { width:17px; height:17px; margin:0; }
