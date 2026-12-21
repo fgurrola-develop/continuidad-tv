@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.15">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.16">
 </head>
 <body data-view="{{ view }}">
   <div class="app-shell">
@@ -183,6 +183,8 @@
             <label>Nombre o identificación<input name="name" maxlength="160" required placeholder="Ej. SPOT 001 - Campaña"></label>
             <label>Cliente / anunciante <span class="optional">(opcional)</span><input name="client" maxlength="120" placeholder="Nombre del cliente"></label>
             <label>Tipo de cliente<select name="client_type" required><option value="">Selecciona el tipo</option><option value="Local">Local</option><option value="Clasificación">Clasificación</option><option value="Ley audiencia">Ley audiencia</option><option value="Ayuntamiento">Ayuntamiento</option><option value="Gobierno">Gobierno</option><option value="Promocionales">Promocionales</option><option value="INE">INE</option><option value="RTC">RTC</option></select></label>
+            <label>Clasificación del contenido<select name="content_rating"><option value="">Sin clasificación / No aplica</option><option value="AA">AA</option><option value="A">A</option><option value="B">B</option><option value="B15">B15</option><option value="C">C</option><option value="D">D</option></select></label>
+            <label class="catalog-check-option"><input type="checkbox" name="requires_curtain"> Requiere cortinilla de responsabilidad del Canal 12</label>
             <label>Duración en segundos<input name="duration_sec" type="number" min="0" max="3600" value="20"></label>
             <div class="catalog-form-actions"><button type="button" class="secondary-button" data-reset-catalog="spot">Limpiar</button><button type="submit" class="primary-button" id="spotCatalogSubmit">Agregar spot</button></div>
           </form>
@@ -249,6 +251,6 @@
   {% endif %}
 
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
-  <script src="{{ url_for('static', filename='app.js') }}?v=3.15"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=3.16"></script>
 </body>
 </html>
