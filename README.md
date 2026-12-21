@@ -133,6 +133,13 @@ La plantilla guarda la cantidad de cortes y sus horarios deseados. Los spots de 
 - Configura respaldos periódicos de `data/continuidad.db` y conserva al menos una copia fuera del servidor.
 - Para producción, utiliza un servicio administrado por systemd y restringe el acceso de red según las necesidades del canal.
 
+## Menciones entre cortes
+
+- El administrador puede agregar una mención después de cualquier corte.
+- Cada mención incluye nombre, descripción opcional y hora deseada.
+- El operador registra la hora real seleccionando la mención y pulsando Enter, o usando el botón de registro.
+- El programa no puede finalizar mientras haya cortes o menciones pendientes de registrar.
+
 ## Dependencias
 
 Instala o actualiza las dependencias con:
@@ -162,3 +169,10 @@ pip install -r requirements.txt
 - Se puede marcar si el spot requiere la cortinilla de responsabilidad del Canal 12.
 - La clasificación y la advertencia se copian a cada corte donde se agrega el spot y se muestran también al operador.
 - La cortinilla es únicamente una indicación visual; no crea ni transmite un spot adicional.
+
+
+### Versión 3.18 — menciones entre cortes
+- Agrega menciones independientes entre cortes comerciales.
+- Registra nombre, descripción, hora deseada y hora real con Enter.
+- El administrador puede editar o eliminar menciones antes de registrarlas.
+- Se auditan altas, cambios, eliminaciones y registros de transmisión.
