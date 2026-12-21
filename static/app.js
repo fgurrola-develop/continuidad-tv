@@ -7,7 +7,7 @@ const localDate = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const state = { programs: [], catalogs: { programs: [], spots: [] }, users: [], auditEntries: [], selectedBreakId: null, selectedMentionId: null, date: localDate(), refreshing: false };
+const state = { programs: [], catalogs: { programs: [], spots: [], mentions: [] }, users: [], auditEntries: [], selectedBreakId: null, selectedMentionId: null, date: localDate(), refreshing: false };
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const timePart = (value) => value ? String(value).slice(11, 16) : '—';
@@ -398,24 +398,37 @@ function initCatalogPickers() {
 function renderCatalogs() {
   const programs = state.catalogs.programs;
   const spots = state.catalogs.spots;
+  const mentions = state.catalogs.mentions || [];
   const programQuery = normalizeSearch($('#programCatalogFilter')?.value || '');
   const spotQuery = normalizeSearch($('#spotCatalogFilter')?.value || '');
   const visiblePrograms = programs.filter(item => normalizeSearch(item.title).includes(programQuery));
   const visibleSpots = spots.filter(item => normalizeSearch(`${item.name} ${item.client || ''} ${item.client_type || 'Local'} ${item.content_rating || ''} ${item.duration_sec || ''}`).includes(spotQuery));
+  const mentionQuery = normalizeSearch($('#mentionCatalogFilter')?.value || '');
+  const visibleMentions = mentions.filter(item => normalizeSearch(`${item.name} ${item.description || ''}`).includes(mentionQuery));
   $('#programCatalogCount').textContent = programs.length;
   $('#spotCatalogCount').textContent = spots.length;
+  $('#mentionCatalogCount').textContent = mentions.length;
   $('#programCatalogList').innerHTML = visiblePrograms.length ? visiblePrograms.map(item => `
     <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.title)}</b><small>Clasificación: ${escapeHtml(item.content_rating || 'Sin definir')}${item.requires_curtain ? ' · ⚠ Requiere cortinilla' : ''}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-program" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-program" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${programs.length ? 'No hay programas que coincidan con la búsqueda.' : 'Todavía no hay programas guardados.'}</div>`;
   $('#spotCatalogList').innerHTML = visibleSpots.length ? visibleSpots.map(item => `
     <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.client || 'Sin cliente')} · ${escapeHtml(item.client_type || 'Local')} · ${Number(item.duration_sec || 0)} s · Clasificación: ${escapeHtml(item.content_rating || 'Sin definir')}${item.requires_curtain ? ' · ⚠ Cortinilla Canal 12' : ''}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-spot" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-spot" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${spots.length ? 'No hay spots que coincidan con la búsqueda.' : 'Todavía no hay spots guardados.'}</div>`;
+  $('#mentionCatalogList').innerHTML = visibleMentions.length ? visibleMentions.map(item => `
+    <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.description || 'Sin descripción')}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-mention" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-mention" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${mentions.length ? 'No hay menciones que coincidan con la búsqueda.' : 'Todavía no hay menciones guardadas.'}</div>`;
   populateCatalogPickers();
 }
 
 async function loadCatalogs() {
   if (!IS_ADMIN) return;
   const data = await api('/api/catalogs');
-  state.catalogs = { programs: data.programs || [], spots: data.spots || [] };
+  state.catalogs = { programs: data.programs || [], spots: data.spots || [], mentions: data.mentions || [] };
   renderCatalogs();
+  const mentionSelect = $('#mentionCatalogSelect');
+  if (mentionSelect) {
+    const current = mentionSelect.value;
+    mentionSelect.innerHTML = '<option value="">Selecciona una mención guardada…</option>' +
+      state.catalogs.mentions.map(item => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('');
+    if (current && state.catalogs.mentions.some(item => String(item.id) === current)) mentionSelect.value = current;
+  }
 }
 
 function resetCatalogForm(type) {
@@ -449,7 +462,7 @@ function auditActionLabel(action) {
 function auditEntityLabel(type) {
   const labels = {
     user: 'Usuario', program_catalog: 'Programa del catálogo', spot_catalog: 'Spot del catálogo',
-    program: 'Programa de la continuidad', break: 'Corte comercial', spot: 'Spot del corte', mention: 'Mención de continuidad', session: 'Sesión'
+    program: 'Programa de la continuidad', break: 'Corte comercial', spot: 'Spot del corte', mention: 'Mención de continuidad', mention_catalog: 'Mención del catálogo', session: 'Sesión'
   };
   return labels[type] || type;
 }
@@ -892,6 +905,51 @@ if (IS_ADMIN) {
     }
   });
 
+  $('#mentionCatalogSelect').addEventListener('change', event => {
+    const item = state.catalogs.mentions.find(entry => entry.id === Number(event.target.value));
+    $('#mentionCatalogDescription').textContent = item?.description || '';
+  });
+
+  $('#mentionCatalogForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const itemId = form.elements.item_id.value;
+    const payload = { name: form.elements.name.value.trim(), description: form.elements.description.value.trim() };
+    try {
+      await api(itemId ? `/api/catalog/mentions/${itemId}` : '/api/catalog/mentions', {
+        method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
+      });
+      form.reset();
+      form.elements.item_id.value = '';
+      $('#mentionCatalogSubmit').textContent = 'Agregar mención';
+      await loadCatalogs();
+      toast(itemId ? 'Mención del catálogo actualizada.' : 'Mención guardada en el catálogo.');
+    } catch (error) { toast(error.message, 'error'); }
+  });
+
+  $('#mentionCatalogList').addEventListener('click', async event => {
+    const button = event.target.closest('[data-catalog-action]');
+    if (!button) return;
+    const item = state.catalogs.mentions.find(entry => entry.id === Number(button.dataset.id));
+    if (!item) return;
+    if (button.dataset.catalogAction === 'edit-mention') {
+      const form = $('#mentionCatalogForm');
+      fillForm(form, { item_id: item.id, name: item.name, description: item.description || '' });
+      $('#mentionCatalogSubmit').textContent = 'Guardar cambios';
+      form.elements.name.focus();
+      return;
+    }
+    if (confirm(`¿Archivar “${item.name}”? Las menciones ya utilizadas en continuidades se conservarán.`)) {
+      try {
+        await api(`/api/catalog/mentions/${item.id}`, { method: 'DELETE' });
+        await loadCatalogs();
+        toast('Mención archivada.');
+      } catch (error) { toast(error.message, 'error'); }
+    }
+  });
+
+  $('#mentionCatalogFilter').addEventListener('input', renderCatalogs);
+
   $('#programBreakCount').addEventListener('input', event => {
     const count = Math.max(0, Math.min(30, Number.parseInt(event.target.value, 10) || 0));
     if (event.target.value !== '' && Number(event.target.value) > 30) event.target.value = '30';
@@ -930,8 +988,7 @@ if (IS_ADMIN) {
     const form = event.currentTarget;
     const itemId = form.elements.item_id.value;
     const payload = { program_id: form.elements.program_id.value, after_break_id: form.elements.after_break_id.value,
-      name: form.elements.name.value.trim(), description: form.elements.description.value.trim(),
-      scheduled_time: form.elements.scheduled_time.value };
+      catalog_id: form.elements.catalog_id.value, scheduled_time: form.elements.scheduled_time.value };
     try {
       await api(itemId ? `/api/mentions/${itemId}` : '/api/mentions', {
         method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload),
@@ -1003,11 +1060,14 @@ if (IS_ADMIN) {
     }
     if (action === 'add-mention' || action === 'edit-mention') {
       const item = action === 'edit-mention' ? getMention(id) : null;
+      await loadCatalogs();
       const form = $('#mentionForm');
       form.reset();
       fillForm(form, item
-        ? { item_id: item.id, program_id: item.program_id, after_break_id: item.after_break_id, name: item.name, description: item.description, scheduled_time: item.scheduled_time }
-        : { item_id: '', program_id: id, after_break_id: actionButton.dataset.breakId, name: '', description: '', scheduled_time: '' });
+        ? { item_id: item.id, program_id: item.program_id, after_break_id: item.after_break_id, catalog_id: item.catalog_id, scheduled_time: item.scheduled_time }
+        : { item_id: '', program_id: id, after_break_id: actionButton.dataset.breakId, catalog_id: '', scheduled_time: '' });
+      $('#mentionCatalogSelect').value = item?.catalog_id ? String(item.catalog_id) : '';
+      $('#mentionCatalogDescription').textContent = state.catalogs.mentions.find(entry => entry.id === Number($('#mentionCatalogSelect').value))?.description || '';
       $('#mentionDialogTitle').textContent = item ? 'Editar mención' : 'Agregar mención';
       openDialog('mentionDialog');
       return;
