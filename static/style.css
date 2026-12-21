@@ -394,6 +394,12 @@ body, .app-shell, .main-content {
 .spot-actions .spot-move:disabled { opacity: .25; cursor: not-allowed; }
 
 
+/* V3.17: clasificación de contenido y aviso de cortinilla en programas */
+.program-flags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:5px 0 7px}
+.program-rating,.program-curtain{display:inline-flex;align-items:center;border-radius:6px;padding:5px 9px;font-size:11px;line-height:1.35;font-weight:900}
+.program-rating{color:#274f80;background:#e5efff;border:1px solid #a9c7f0}
+.program-curtain{color:#873b18;background:#fff0df;border:1px solid #efb985}
+
 /* V3.16: clasificación de contenido y aviso de cortinilla Canal 12 */
 .spot-flags { display:flex; flex-wrap:wrap; align-items:center; gap:5px; min-width:0; }
 .spot-rating,.spot-curtain { display:inline-flex; align-items:center; border-radius:5px; padding:3px 7px; font-size:10px; line-height:1.3; font-weight:800; }
