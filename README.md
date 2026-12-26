@@ -4,7 +4,7 @@ Aplicación web para organizar la continuidad diaria de un canal de televisión:
 
 ## Versión actual
 
-**3.19 — Catálogo reutilizable de menciones**
+**3.21 — Catálogo y continuidad de PRESENTA / PRESENTÓ**
 
 ### Funcionalidades
 
@@ -34,6 +34,13 @@ Aplicación web para organizar la continuidad diaria de un canal de televisión:
 | 3.12 | Fin del programa registrado manualmente por el operador después de completar los cortes. |
 | 3.13 | Tipo de cliente seleccionable y visible en spots. |
 | 3.14 | Reordenamiento de spots dentro de cada corte. |
+| 3.15 | Permite agregar un mismo spot a varios cortes del programa. |
+| 3.16 | Clasificación de contenido y aviso de cortinilla de responsabilidad. |
+| 3.17 | Clasificación y aviso de cortinilla visibles también en programas. |
+| 3.18 | Menciones independientes entre cortes, con registro de hora real. |
+| 3.19 | Catálogo reutilizable de menciones. |
+| 3.20 | Tipo de programa: Programa Mixto o Programa de Opinión. |
+| 3.21 | Catálogo PRESENTA/PRESENTÓ y programación al inicio, entre cortes, al cierre de corte o al final del programa.
 
 ## Tecnologías
 
@@ -190,3 +197,14 @@ pip install -r requirements.txt
 - Añade el campo opcional Tipo de programa al catálogo, con las opciones Programa Mixto y Programa de Opinión.
 - El tipo se guarda por programa, se incluye en la API de continuidad y se muestra en la cabecera del programa junto a la clasificación y al aviso de cortinilla.
 - La migración añade el campo sin alterar registros anteriores; los programas existentes quedan como Sin especificar hasta que se editen.
+
+
+## Versión 3.21 — PRESENTA y PRESENTÓ
+- Catálogo reutilizable separado por tipo: PRESENTA y PRESENTÓ, con nombre y descripción.
+- PRESENTA se puede programar al inicio del programa o después de cualquier corte.
+- PRESENTÓ se puede programar al cierre de cualquier corte o al final del programa.
+- Cada aparición guarda su hora deseada y el operador registra la hora real con Enter.
+- El operador puede seleccionar cada identificador en la continuidad y registrarlo con Enter.
+- El programa no se puede finalizar mientras existan cortes, menciones o identificadores PRESENTA/PRESENTÓ pendientes.
+- Las altas, modificaciones, archivados, eliminaciones y registros de transmisión quedan en auditoría.
+- La migración crea las tablas nuevas sin eliminar ni modificar los datos anteriores.
