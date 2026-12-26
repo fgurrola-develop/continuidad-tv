@@ -7,7 +7,7 @@ const localDate = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-const state = { programs: [], catalogs: { programs: [], spots: [], mentions: [] }, users: [], auditEntries: [], selectedBreakId: null, selectedMentionId: null, date: localDate(), refreshing: false };
+const state = { programs: [], catalogs: { programs: [], spots: [], mentions: [] }, users: [], auditEntries: [], selectedBreakId: null, selectedMentionId: null, selectedSponsorId: null, date: localDate(), refreshing: false };
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const timePart = (value) => value ? String(value).slice(11, 16) : '—';
@@ -56,6 +56,11 @@ function getMention(id) {
   return state.programs.flatMap(p => p.mentions || []).find(item => item.id === Number(id));
 }
 
+function getSponsorId(id) { return state.programs.flatMap(p => p.sponsor_ids || []).find(item => item.id === Number(id)); }
+function sponsorCard(item) {
+  const selected = state.selectedSponsorId === item.id;
+  return '<div class="sponsor-id-card ' + (selected ? 'selected' : '') + '" ' + (IS_OPERATOR ? 'data-sponsor-card="' + item.id + '" tabindex="0" role="button"' : '') + '><div class="sponsor-id-main"><b class="sponsor-id-kind">' + escapeHtml(item.kind) + '</b><strong>' + escapeHtml(item.name) + '</strong><span class="mention-time">HORA DESEADA: ' + escapeHtml(item.scheduled_time) + '</span>' + (item.description ? '<p>' + escapeHtml(item.description) + '</p>' : '') + '<span class="' + (item.actual_time ? 'break-enter-time' : 'break-enter-pending') + '">' + (item.actual_time ? 'ENTER: ' + escapeHtml(timePartSeconds(item.actual_time)) : 'ENTER: PENDIENTE') + '</span></div><div class="mention-actions">' + (IS_ADMIN ? '<button class="mini-button" data-action="edit-sponsor-id" data-id="' + item.id + '">Editar</button><button class="text-action" data-action="delete-sponsor-id" data-id="' + item.id + '">Eliminar</button>' : (!item.actual_time ? '<button class="mini-button record" data-action="record-sponsor-id" data-id="' + item.id + '">Registrar ' + escapeHtml(item.kind) + ' · ENTER</button>' : '<span class="state-pill done">REGISTRADO</span>')) + '</div></div>';
+}
 function render() {
   const programs = state.programs;
   const breaks = programs.flatMap(p => p.breaks || []);
@@ -82,6 +87,9 @@ function render() {
 
   $('#scheduleList').innerHTML = programs.map((p, index) => {
     const [statusClass, statusText] = programStatus(p);
+    const sponsorItems = p.sponsor_ids || [];
+    const sponsorStartHtml = sponsorItems.filter(x => x.placement === 'program_start').map(sponsorCard).join('');
+    const sponsorEndHtml = sponsorItems.filter(x => x.placement === 'program_end').map(sponsorCard).join('');
     const breakHtml = (p.breaks || []).map((b, bIndex) => {
       const [bClass, bText] = breakStatus(b);
       const isSelected = state.selectedBreakId === b.id;
@@ -109,6 +117,7 @@ function render() {
         : `<span class="state-pill ${bClass}">${bText}</span>
            ${b.actual_start ? enterTime : `<button class="mini-button record" data-action="record-break" data-id="${b.id}">Registrar corte · ENTER</button>`}`;
 
+      const sponsorBreakHtml = sponsorItems.filter(x => x.break_id === b.id).map(sponsorCard).join('');
       const mentionsHtml = (p.mentions || []).filter(m => m.after_break_id === b.id).map(m => `
         <div class="mention-card ${state.selectedMentionId === m.id ? 'selected' : ''}" ${IS_OPERATOR ? `data-mention-card="${m.id}" tabindex="0" role="button" aria-label="Seleccionar mención ${escapeHtml(m.name)}"` : ''}>
           <div class="mention-main"><span class="mention-tag">MENCIÓN</span><strong>${escapeHtml(m.name)}</strong><span class="mention-time">HORA DESEADA: ${escapeHtml(m.scheduled_time)}</span>
@@ -126,11 +135,11 @@ function render() {
           </div>
           <div class="spots-list">${spotHtml || '<div class="spot-row"><span class="spot-name">Sin spots asignados a este corte.</span><span></span><span></span></div>'}</div>
           ${IS_ADMIN ? `<button class="add-spot" data-action="add-spot" data-id="${b.id}">＋ Agregar spot a este corte</button><button class="add-mention" data-action="add-mention" data-id="${p.id}" data-break-id="${b.id}">＋ Mención después de este corte</button>` : ''}
-          ${mentionsHtml}
+          ${mentionsHtml}${sponsorBreakHtml}
         </div>`;
     }).join('');
 
-    const allBreaksRecorded = (p.breaks || []).every(item => Boolean(item.actual_start)) && (p.mentions || []).every(item => Boolean(item.actual_time));
+    const allBreaksRecorded = (p.breaks || []).every(item => Boolean(item.actual_start)) && (p.mentions || []).every(item => Boolean(item.actual_time)) && sponsorItems.every(item => Boolean(item.actual_time));
     const programActions = IS_ADMIN
       ? `<button class="mini-button" data-action="edit-program" data-id="${p.id}">Editar programa</button><button class="mini-button" data-action="add-break" data-id="${p.id}">＋ Corte</button>`
       : `${!p.actual_start ? `<button class="mini-button record" data-action="program-start" data-id="${p.id}">Registrar entrada</button>` : ''}${p.actual_start && !p.actual_end && allBreaksRecorded ? `<button class="mini-button record program-finish" data-action="program-end" data-id="${p.id}">FIN DEL PROGRAMA · ENTER</button>` : ''}`;
@@ -142,8 +151,8 @@ function render() {
           <div class="program-main"><div class="program-title">${escapeHtml(p.title)}</div><div class="program-flags">${p.program_type ? `<b class="program-type">${escapeHtml(p.program_type)}</b>` : ''}${p.program_content_rating ? `<b class="program-rating">CLASIFICACIÓN ${escapeHtml(p.program_content_rating)}</b>` : ''}${p.program_requires_curtain ? '<b class="program-curtain">⚠ REQUIERE CORTINILLA · CANAL 12 NO SE HACE RESPONSABLE</b>' : ''}</div><div class="program-meta"><span class="state-pill ${statusClass}">${statusText}</span><span>Inicio real: <b class="${p.actual_start ? 'actual-time' : ''}">${escapeHtml(timePart(p.actual_start))}</b></span><span>Fin real: <b class="${p.actual_end ? 'actual-time' : ''}">${escapeHtml(timePart(p.actual_end))}</b></span></div></div>
           <div class="program-actions">${programActions}</div>
         </div>
-        ${breakHtml ? `<div class="breaks-wrap">${breakHtml}</div>` : `<div class="breaks-wrap"><div class="break-card"><span class="spot-name">${IS_ADMIN ? 'Este programa aún no tiene cortes.' : 'Este programa no tiene cortes asignados.'}</span></div></div>`}
-        ${IS_ADMIN ? `<div class="program-footer"><button class="delete-program" data-action="delete-program" data-id="${p.id}">Eliminar programa</button></div>` : ''}
+        ${sponsorStartHtml}${breakHtml ? `<div class="breaks-wrap">${breakHtml}</div>` : `<div class="breaks-wrap"><div class="break-card"><span class="spot-name">${IS_ADMIN ? 'Este programa aún no tiene cortes.' : 'Este programa no tiene cortes asignados.'}</span></div></div>`}
+        ${sponsorEndHtml}${IS_ADMIN ? `<div class="program-footer"><button class="delete-program" data-action="delete-program" data-id="${p.id}">Eliminar programa</button></div>` : ''}
       </article>`;
   }).join('');
 }
@@ -399,6 +408,7 @@ function renderCatalogs() {
   const programs = state.catalogs.programs;
   const spots = state.catalogs.spots;
   const mentions = state.catalogs.mentions || [];
+  const sponsorIds = state.catalogs.sponsor_ids || [];
   const programQuery = normalizeSearch($('#programCatalogFilter')?.value || '');
   const spotQuery = normalizeSearch($('#spotCatalogFilter')?.value || '');
   const visiblePrograms = programs.filter(item => normalizeSearch(item.title).includes(programQuery));
@@ -408,19 +418,21 @@ function renderCatalogs() {
   $('#programCatalogCount').textContent = programs.length;
   $('#spotCatalogCount').textContent = spots.length;
   $('#mentionCatalogCount').textContent = mentions.length;
+  if ($('#sponsorIdCatalogCount')) $('#sponsorIdCatalogCount').textContent = sponsorIds.length;
   $('#programCatalogList').innerHTML = visiblePrograms.length ? visiblePrograms.map(item => `
     <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.title)}</b><small>Tipo: ${escapeHtml(item.program_type || 'Sin especificar')} · Clasificación: ${escapeHtml(item.content_rating || 'Sin definir')}${item.requires_curtain ? ' · ⚠ Requiere cortinilla' : ''}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-program" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-program" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${programs.length ? 'No hay programas que coincidan con la búsqueda.' : 'Todavía no hay programas guardados.'}</div>`;
   $('#spotCatalogList').innerHTML = visibleSpots.length ? visibleSpots.map(item => `
     <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.client || 'Sin cliente')} · ${escapeHtml(item.client_type || 'Local')} · ${Number(item.duration_sec || 0)} s · Clasificación: ${escapeHtml(item.content_rating || 'Sin definir')}${item.requires_curtain ? ' · ⚠ Cortinilla Canal 12' : ''}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-spot" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-spot" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${spots.length ? 'No hay spots que coincidan con la búsqueda.' : 'Todavía no hay spots guardados.'}</div>`;
   $('#mentionCatalogList').innerHTML = visibleMentions.length ? visibleMentions.map(item => `
     <div class="catalog-item"><span class="catalog-item-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.description || 'Sin descripción')}</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-catalog-action="edit-mention" data-id="${item.id}">Editar</button><button type="button" class="text-action" data-catalog-action="delete-mention" data-id="${item.id}">Archivar</button></span></div>`).join('') : `<div class="catalog-empty">${mentions.length ? 'No hay menciones que coincidan con la búsqueda.' : 'Todavía no hay menciones guardadas.'}</div>`;
+  if ($('#sponsorIdCatalogList')) $('#sponsorIdCatalogList').innerHTML = sponsorIds.length ? sponsorIds.map(item => '<div class="catalog-item"><span class="catalog-item-name"><b>' + escapeHtml(item.kind) + ' · ' + escapeHtml(item.name) + '</b><small>' + escapeHtml(item.description || 'Sin descripción') + '</small></span><span class="catalog-item-actions"><button type="button" class="text-action" data-sponsor-catalog-action="edit" data-id="' + item.id + '">Editar</button><button type="button" class="text-action" data-sponsor-catalog-action="archive" data-id="' + item.id + '">Archivar</button></span></div>').join('') : '<div class="catalog-empty">Todavía no hay PRESENTA/PRESENTÓ guardados.</div>';
   populateCatalogPickers();
 }
 
 async function loadCatalogs() {
   if (!IS_ADMIN) return;
   const data = await api('/api/catalogs');
-  state.catalogs = { programs: data.programs || [], spots: data.spots || [], mentions: data.mentions || [] };
+  state.catalogs = { programs: data.programs || [], spots: data.spots || [], mentions: data.mentions || [], sponsor_ids: data.sponsor_ids || [] };
   renderCatalogs();
   const mentionSelect = $('#mentionCatalogSelect');
   if (mentionSelect) {
@@ -649,7 +661,10 @@ if (IS_OPERATOR) {
       if (action === 'program-end') return record('program_end', id);
       if (action === 'record-break') return record('break_start', id);
       if (action === 'record-mention') return record('mention_start', id);
+      if (action === 'record-sponsor-id') return record('sponsor_id_start', id);
     }
+    const sponsorCardEl = event.target.closest('[data-sponsor-card]');
+    if (sponsorCardEl) { state.selectedSponsorId = Number(sponsorCardEl.dataset.sponsorCard); state.selectedBreakId = null; state.selectedMentionId = null; render(); return; }
     const mentionCard = event.target.closest('[data-mention-card]');
     if (mentionCard) {
       state.selectedMentionId = Number(mentionCard.dataset.mentionCard);
@@ -666,6 +681,7 @@ if (IS_OPERATOR) {
   });
 
   $('#scheduleList').addEventListener('keydown', (event) => {
+    if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-sponsor-card]')) { event.preventDefault(); state.selectedSponsorId = Number(event.target.dataset.sponsorCard); state.selectedBreakId = null; state.selectedMentionId = null; render(); return; }
     if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-mention-card]')) {
       event.preventDefault();
       state.selectedMentionId = Number(event.target.dataset.mentionCard);
@@ -689,6 +705,7 @@ if (IS_OPERATOR) {
     if (document.querySelector('dialog[open]')) return;
     const tag = document.activeElement?.tagName?.toLowerCase();
     if (['input', 'textarea', 'select', 'button', 'a'].includes(tag) || document.activeElement?.isContentEditable) return;
+    if (state.selectedSponsorId) { const item = getSponsorId(state.selectedSponsorId); if (item && !item.actual_time) { event.preventDefault(); record('sponsor_id_start', item.id); return; } }
     if (state.selectedMentionId) {
       const mention = getMention(state.selectedMentionId);
       if (mention && !mention.actual_time) {
@@ -713,7 +730,7 @@ if (IS_OPERATOR) {
       program && list.findIndex(item => item?.id === program.id) === index &&
       program.actual_start && !program.actual_end &&
       (program.breaks || []).every(item => Boolean(item.actual_start)) &&
-      (program.mentions || []).every(item => Boolean(item.actual_time))
+      (program.mentions || []).every(item => Boolean(item.actual_time)) && (program.sponsor_ids || []).every(item => Boolean(item.actual_time))
     );
     if (eligible.length) {
       event.preventDefault();
