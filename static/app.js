@@ -134,14 +134,14 @@ function render() {
             <div class="break-tools">${breakTools}</div>
           </div>
           <div class="spots-list">${spotHtml || '<div class="spot-row"><span class="spot-name">Sin spots asignados a este corte.</span><span></span><span></span></div>'}</div>
-          ${IS_ADMIN ? `<button class="add-spot" data-action="add-spot" data-id="${b.id}">＋ Agregar spot a este corte</button><button class="add-mention" data-action="add-mention" data-id="${p.id}" data-break-id="${b.id}">＋ Mención después de este corte</button>` : ''}
+          ${IS_ADMIN ? `<button class="add-spot" data-action="add-spot" data-id="${b.id}">＋ Agregar spot a este corte</button><button class="add-mention" data-action="add-mention" data-id="${p.id}" data-break-id="${b.id}">＋ Mención después de este corte</button><button class="add-mention" data-action="add-sponsor-id" data-id="${p.id}" data-break-id="${b.id}" data-placement="after_break">＋ PRESENTA después del corte</button><button class="add-mention" data-action="add-sponsor-id" data-id="${p.id}" data-break-id="${b.id}" data-placement="after_break_end">＋ PRESENTÓ al cierre del corte</button>` : ''}
           ${mentionsHtml}${sponsorBreakHtml}
         </div>`;
     }).join('');
 
     const allBreaksRecorded = (p.breaks || []).every(item => Boolean(item.actual_start)) && (p.mentions || []).every(item => Boolean(item.actual_time)) && sponsorItems.every(item => Boolean(item.actual_time));
     const programActions = IS_ADMIN
-      ? `<button class="mini-button" data-action="edit-program" data-id="${p.id}">Editar programa</button><button class="mini-button" data-action="add-break" data-id="${p.id}">＋ Corte</button>`
+      ? `<button class="mini-button" data-action="edit-program" data-id="${p.id}">Editar programa</button><button class="mini-button" data-action="add-break" data-id="${p.id}">＋ Corte</button><button class="mini-button" data-action="add-sponsor-id" data-id="${p.id}" data-placement="program_start">＋ PRESENTA al inicio</button><button class="mini-button" data-action="add-sponsor-id" data-id="${p.id}" data-placement="program_end">＋ PRESENTÓ al final</button>`
       : `${!p.actual_start ? `<button class="mini-button record" data-action="program-start" data-id="${p.id}">Registrar entrada</button>` : ''}${p.actual_start && !p.actual_end && allBreaksRecorded ? `<button class="mini-button record program-finish" data-action="program-end" data-id="${p.id}">FIN DEL PROGRAMA · ENTER</button>` : ''}`;
 
     return `
@@ -966,6 +966,39 @@ if (IS_ADMIN) {
   });
 
   $('#mentionCatalogFilter').addEventListener('input', renderCatalogs);
+  $('#sponsorIdCatalogForm').addEventListener('submit', async event => {
+    event.preventDefault(); const form = event.currentTarget; const itemId = form.elements.item_id.value;
+    const payload = { kind: form.elements.kind.value, name: form.elements.name.value.trim(), description: form.elements.description.value.trim() };
+    try { await api(itemId ? '/api/catalog/sponsor-ids/' + itemId : '/api/catalog/sponsor-ids', { method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      form.reset(); form.elements.item_id.value = ''; $('#sponsorIdCatalogSubmit').textContent = 'Agregar al catálogo'; await loadCatalogs(); toast(itemId ? 'Identificador actualizado.' : 'Identificador guardado en el catálogo.');
+    } catch (error) { toast(error.message, 'error'); }
+  });
+  $('#sponsorIdCatalogList').addEventListener('click', async event => {
+    const button = event.target.closest('[data-sponsor-catalog-action]'); if (!button) return;
+    const item = (state.catalogs.sponsor_ids || []).find(x => x.id === Number(button.dataset.id)); if (!item) return;
+    if (button.dataset.sponsorCatalogAction === 'edit') { const form = $('#sponsorIdCatalogForm'); fillForm(form, { item_id: item.id, kind: item.kind, name: item.name, description: item.description || '' }); $('#sponsorIdCatalogSubmit').textContent = 'Guardar cambios'; return; }
+    if (confirm('¿Archivar ' + item.kind + ' · ' + item.name + '? Las apariciones ya programadas se conservarán.')) { try { await api('/api/catalog/sponsor-ids/' + item.id, { method: 'DELETE' }); await loadCatalogs(); toast('Identificador archivado.'); } catch (error) { toast(error.message, 'error'); } }
+  });
+  $('#sponsorIdSelect').addEventListener('change', event => { const item = (state.catalogs.sponsor_ids || []).find(x => x.id === Number(event.target.value)); $('#sponsorIdDescription').textContent = item?.description || ''; });
+  $('#sponsorIdForm').addEventListener('submit', async event => {
+    event.preventDefault(); const form = event.currentTarget; const itemId = form.elements.item_id.value;
+    const payload = { program_id: form.elements.program_id.value, placement: form.elements.placement.value, break_id: form.elements.break_id.value, catalog_id: form.elements.catalog_id.value, scheduled_time: form.elements.scheduled_time.value };
+    try { await api(itemId ? '/api/sponsor-ids/' + itemId : '/api/sponsor-ids', { method: itemId ? 'PUT' : 'POST', body: JSON.stringify(payload) }); closeDialog('sponsorIdDialog'); await loadDay(true); toast(itemId ? 'Identificador actualizado.' : 'PRESENTA/PRESENTÓ programado.'); } catch (error) { toast(error.message, 'error'); }
+  });
+  $('#scheduleList').addEventListener('click', async event => {
+    const button = event.target.closest('[data-action]'); if (!button) return;
+    const action = button.dataset.action; const id = Number(button.dataset.id);
+    if (action === 'add-sponsor-id') {
+      const form = $('#sponsorIdForm'); form.reset(); form.elements.item_id.value = ''; form.elements.program_id.value = String(id); form.elements.placement.value = button.dataset.placement; form.elements.break_id.value = button.dataset.breakId || '';
+      const kind = button.dataset.placement === 'program_start' || button.dataset.placement === 'after_break' ? 'PRESENTA' : 'PRESENTÓ';
+      const available = (state.catalogs.sponsor_ids || []).filter(x => x.kind === kind);
+      $('#sponsorIdSelect').innerHTML = '<option value="">Selecciona ' + kind + '…</option>' + available.map(x => '<option value="' + x.id + '">' + escapeHtml(x.name) + '</option>').join('');
+      $('#sponsorIdDialogTitle').textContent = 'Programar ' + kind; $('#sponsorIdDescription').textContent = available.length ? 'Selecciona un elemento del catálogo.' : 'Primero registra elementos en Catálogos → PRESENTA / PRESENTÓ.';
+      if (!available.length) { toast('Primero agrega ' + kind + ' al catálogo.', 'error'); return; } openDialog('sponsorIdDialog'); return;
+    }
+    if (action === 'edit-sponsor-id') { const item = getSponsorId(id); if (!item) return; const form = $('#sponsorIdForm'); fillForm(form, { item_id: item.id, program_id: item.program_id, placement: item.placement, break_id: item.break_id || '', catalog_id: item.catalog_id, scheduled_time: item.scheduled_time }); const choices = (state.catalogs.sponsor_ids || []).filter(x => x.kind === item.kind); $('#sponsorIdSelect').innerHTML = choices.map(x => '<option value="' + x.id + '">' + escapeHtml(x.name) + '</option>').join(''); $('#sponsorIdSelect').value = String(item.catalog_id); $('#sponsorIdDialogTitle').textContent = 'Editar ' + item.kind; openDialog('sponsorIdDialog'); return; }
+    if (action === 'delete-sponsor-id' && confirm('¿Eliminar este PRESENTA/PRESENTÓ de la continuidad?')) { try { await api('/api/sponsor-ids/' + id, { method: 'DELETE' }); await loadDay(true); toast('Identificador eliminado.'); } catch (error) { toast(error.message, 'error'); } }
+  });
 
   $('#programBreakCount').addEventListener('input', event => {
     const count = Math.max(0, Math.min(30, Number.parseInt(event.target.value, 10) || 0));
