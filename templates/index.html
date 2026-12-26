@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.20">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=3.21">
 </head>
 <body data-view="{{ view }}">
   <div class="app-shell">
@@ -143,6 +143,16 @@
     </form>
   </dialog>
 
+  <dialog id="sponsorIdDialog" class="modal">
+    <form id="sponsorIdForm" class="modal-card">
+      <div class="modal-header"><div><div class="eyebrow">IDENTIFICACIÓN DE PATROCINIO</div><h3 id="sponsorIdDialogTitle">Programar PRESENTA / PRESENTÓ</h3></div><button type="button" class="close-button" data-close="sponsorIdDialog">×</button></div>
+      <input type="hidden" name="item_id"><input type="hidden" name="program_id"><input type="hidden" name="placement"><input type="hidden" name="break_id">
+      <label>Seleccionar del catálogo<select name="catalog_id" id="sponsorIdSelect" required><option value="">Selecciona un elemento guardado…</option></select></label>
+      <p class="form-help" id="sponsorIdDescription">La descripción guardada aparecerá aquí.</p>
+      <label>Hora deseada<input name="scheduled_time" type="time" required></label>
+      <div class="modal-actions"><button type="button" class="secondary-button" data-close="sponsorIdDialog">Cancelar</button><button class="primary-button" type="submit">Guardar</button></div>
+    </form>
+  </dialog>
   <dialog id="spotDialog" class="modal">
     <form id="spotForm" class="modal-card">
       <div class="modal-header"><div><div class="eyebrow">INVENTARIO DEL CORTE</div><h3 id="spotDialogTitle">Agregar spot</h3></div><button type="button" class="close-button" data-close="spotDialog">×</button></div>
@@ -178,7 +188,7 @@
 
   <dialog id="catalogDialog" class="modal catalog-modal">
     <div class="modal-card catalog-modal-card">
-      <div class="modal-header"><div><div class="eyebrow">BIBLIOTECA PERMANENTE</div><h3>Catálogos de programas, spots y menciones</h3><p class="catalog-subtitle">Registra cada elemento una sola vez y reutilízalo en las continuidades diarias.</p></div><button type="button" class="close-button" data-close="catalogDialog">×</button></div>
+      <div class="modal-header"><div><div class="eyebrow">BIBLIOTECA PERMANENTE</div><h3>Catálogos de programas, spots, menciones y PRESENTA/PRESENTÓ</h3><p class="catalog-subtitle">Registra cada elemento una sola vez y reutilízalo en las continuidades diarias.</p></div><button type="button" class="close-button" data-close="catalogDialog">×</button></div>
       <div class="catalog-grid">
         <section class="catalog-panel">
           <div class="catalog-panel-heading"><div><b>Programas</b><small>Programas disponibles para la escaleta</small></div><span class="catalog-count" id="programCatalogCount">0</span></div>
@@ -224,6 +234,17 @@
             <input id="mentionCatalogFilter" type="search" placeholder="Filtrar por nombre o descripción…" autocomplete="off">
           </label>
           <div class="catalog-list" id="mentionCatalogList"><div class="loading-state">Cargando…</div></div>
+        </section>
+        <section class="catalog-panel sponsor-id-catalog-panel">
+          <div class="catalog-panel-heading"><div><b>PRESENTA / PRESENTÓ</b><small>Identificadores de patrocinio reutilizables</small></div><span class="catalog-count" id="sponsorIdCatalogCount">0</span></div>
+          <form id="sponsorIdCatalogForm" class="catalog-form">
+            <input type="hidden" name="item_id">
+            <label>Tipo<select name="kind" required><option value="PRESENTA">PRESENTA</option><option value="PRESENTÓ">PRESENTÓ</option></select></label>
+            <label>Nombre / patrocinador<input name="name" maxlength="160" required placeholder="Ej. Presenta: Gobierno del Estado"></label>
+            <label>Descripción <span class="optional">(opcional)</span><textarea name="description" maxlength="1000" rows="3" placeholder="Texto o indicación para continuidad"></textarea></label>
+            <div class="catalog-form-actions"><button type="reset" class="secondary-button">Limpiar</button><button type="submit" class="primary-button" id="sponsorIdCatalogSubmit">Agregar al catálogo</button></div>
+          </form>
+          <div class="catalog-list" id="sponsorIdCatalogList"><div class="loading-state">Cargando…</div></div>
         </section>
       </div>
       <div class="modal-actions catalog-bottom-actions"><button type="button" class="primary-button" data-close="catalogDialog">Listo</button></div>
