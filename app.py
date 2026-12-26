@@ -83,6 +83,29 @@ def init_db() -> None:
                 active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS sponsor_id_catalog (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL CHECK (kind IN ('PRESENTA', 'PRESENTÓ')),
+                name TEXT NOT NULL COLLATE NOCASE,
+                description TEXT NOT NULL DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                UNIQUE(kind, name)
+            );
+            CREATE TABLE IF NOT EXISTS sponsor_ids (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                program_id INTEGER NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+                catalog_id INTEGER REFERENCES sponsor_id_catalog(id) ON DELETE SET NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('PRESENTA', 'PRESENTÓ')),
+                placement TEXT NOT NULL CHECK (placement IN ('program_start', 'after_break', 'after_break_end', 'program_end')),
+                break_id INTEGER REFERENCES breaks(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                scheduled_time TEXT NOT NULL,
+                actual_time TEXT,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS mentions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 program_id INTEGER NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
@@ -557,7 +580,11 @@ def get_day():
                     "SELECT * FROM spots WHERE break_id = ? ORDER BY sort_order, id", (item["id"],)
                 ).fetchall()
                 break_items.append({**dict(item), "spots": [dict(spot) for spot in spots]})
-            payload.append({**dict(program), "breaks": break_items, "mentions": mention_items})
+            sponsor_items = [dict(row) for row in db.execute(
+                "SELECT * FROM sponsor_ids WHERE program_id = ? ORDER BY CASE placement WHEN 'program_start' THEN 0 WHEN 'after_break' THEN 1 WHEN 'after_break_end' THEN 2 ELSE 3 END, scheduled_time, sort_order, id",
+                (program["id"],),
+            ).fetchall()]
+            payload.append({**dict(program), "breaks": break_items, "mentions": mention_items, "sponsor_ids": sponsor_items})
     return jsonify({"ok": True, "date": air_date, "programs": payload})
 
 
@@ -689,7 +716,9 @@ def get_catalogs():
         mentions = db.execute(
             "SELECT id, name, description FROM mention_catalog WHERE active = 1 ORDER BY name COLLATE NOCASE"
         ).fetchall()
-    return jsonify({"ok": True, "programs": program_items, "spots": [dict(row) for row in spots], "mentions": [dict(row) for row in mentions]})
+    with db_session() as db:
+        sponsor_ids = db.execute("SELECT id, kind, name, description FROM sponsor_id_catalog WHERE active = 1 ORDER BY kind, name COLLATE NOCASE").fetchall()
+    return jsonify({"ok": True, "programs": program_items, "spots": [dict(row) for row in spots], "mentions": [dict(row) for row in mentions], "sponsor_ids": [dict(row) for row in sponsor_ids]})
 
 
 @app.post("/api/catalog/programs")
@@ -1175,6 +1204,131 @@ def delete_mention(item_id: int):
     return jsonify({"ok": True})
 
 
+
+@app.post("/api/catalog/sponsor-ids")
+def create_sponsor_id_catalog_item():
+    denied = require_api_role("admin")
+    if denied: return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        kind = str(data.get("kind") or "")
+        if kind not in {"PRESENTA", "PRESENTÓ"}: raise ValueError("Selecciona PRESENTA o PRESENTÓ.")
+        name = clean_text(data.get("name"), "nombre", 160)
+        description = clean_text(data.get("description", ""), "descripción", 1000, allow_empty=True)
+        with db_session() as db:
+            cur = db.execute("INSERT INTO sponsor_id_catalog (kind, name, description, active, created_at) VALUES (?, ?, ?, 1, ?)", (kind, name, description, timestamp_now()))
+            audit_action(db, "create", "sponsor_id_catalog", cur.lastrowid, kind + ": " + name, after={"kind": kind, "name": name, "description": description, "active": True})
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except sqlite3.IntegrityError: return api_error("Ese nombre ya existe para ese tipo de identificador.", 409)
+    except ValueError as exc: return api_error(str(exc))
+
+
+@app.put("/api/catalog/sponsor-ids/<int:item_id>")
+def update_sponsor_id_catalog_item(item_id: int):
+    denied = require_api_role("admin")
+    if denied: return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        kind = str(data.get("kind") or "")
+        if kind not in {"PRESENTA", "PRESENTÓ"}: raise ValueError("Selecciona PRESENTA o PRESENTÓ.")
+        name = clean_text(data.get("name"), "nombre", 160)
+        description = clean_text(data.get("description", ""), "descripción", 1000, allow_empty=True)
+        with db_session() as db:
+            target = db.execute("SELECT * FROM sponsor_id_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+            if not target: return api_error("No se encontró el identificador del catálogo.", 404)
+            before = {"kind": target["kind"], "name": target["name"], "description": target["description"], "active": True}
+            after = {"kind": kind, "name": name, "description": description, "active": True}
+            db.execute("UPDATE sponsor_id_catalog SET kind = ?, name = ?, description = ? WHERE id = ?", (kind, name, description, item_id))
+            db.execute("UPDATE sponsor_ids SET kind = ?, name = ?, description = ? WHERE catalog_id = ? AND actual_time IS NULL", (kind, name, description, item_id))
+            if before != after: audit_action(db, "update", "sponsor_id_catalog", item_id, kind + ": " + name, before=before, after=after)
+        return jsonify({"ok": True})
+    except sqlite3.IntegrityError: return api_error("Ya existe ese nombre para el tipo seleccionado.", 409)
+    except ValueError as exc: return api_error(str(exc))
+
+
+@app.delete("/api/catalog/sponsor-ids/<int:item_id>")
+def archive_sponsor_id_catalog_item(item_id: int):
+    denied = require_api_role("admin")
+    if denied: return denied
+    with db_session() as db:
+        target = db.execute("SELECT * FROM sponsor_id_catalog WHERE id = ? AND active = 1", (item_id,)).fetchone()
+        if not target: return api_error("No se encontró el identificador del catálogo.", 404)
+        before = {"kind": target["kind"], "name": target["name"], "description": target["description"], "active": True}
+        db.execute("UPDATE sponsor_id_catalog SET active = 0 WHERE id = ?", (item_id,))
+        audit_action(db, "archive", "sponsor_id_catalog", item_id, target["kind"] + ": " + target["name"], before=before, after={**before, "active": False})
+    return jsonify({"ok": True})
+
+
+@app.post("/api/sponsor-ids")
+def create_sponsor_id():
+    denied = require_api_role("admin")
+    if denied: return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        program_id = int(data.get("program_id"))
+        catalog_id = int(data.get("catalog_id"))
+        placement = str(data.get("placement") or "")
+        break_id = data.get("break_id")
+        break_id = int(break_id) if break_id not in (None, "", 0, "0") else None
+        scheduled_time = valid_time(data.get("scheduled_time", ""), "hora deseada")
+        if placement not in {"program_start", "after_break", "after_break_end", "program_end"}: raise ValueError("Selecciona una ubicación válida.")
+        with db_session() as db:
+            item = db.execute("SELECT * FROM sponsor_id_catalog WHERE id = ? AND active = 1", (catalog_id,)).fetchone()
+            if not item: return api_error("Selecciona un identificador válido del catálogo.")
+            if (placement in {"program_start", "after_break"} and item["kind"] != "PRESENTA") or (placement in {"after_break_end", "program_end"} and item["kind"] != "PRESENTÓ"):
+                return api_error("El tipo de identificador no corresponde con la ubicación seleccionada.")
+            parent = db.execute("SELECT id, title, air_date FROM programs WHERE id = ?", (program_id,)).fetchone()
+            if not parent: return api_error("No se encontró el programa.", 404)
+            if placement in {"after_break", "after_break_end"}:
+                br = db.execute("SELECT id, name FROM breaks WHERE id = ? AND program_id = ?", (break_id, program_id)).fetchone()
+                if not br: return api_error("El corte seleccionado no pertenece al programa.")
+                break_name = br["name"]
+            else:
+                break_id = None
+                break_name = "Inicio del programa" if placement == "program_start" else "Final del programa"
+            order = db.execute("SELECT COALESCE(MAX(sort_order), 0) + 1 FROM sponsor_ids WHERE program_id = ? AND placement = ? AND COALESCE(break_id, 0) = COALESCE(?, 0)", (program_id, placement, break_id)).fetchone()[0]
+            cur = db.execute("""INSERT INTO sponsor_ids (program_id, catalog_id, kind, placement, break_id, name, description, scheduled_time, sort_order, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", (program_id, catalog_id, item["kind"], placement, break_id, item["name"], item["description"], scheduled_time, order, timestamp_now()))
+            audit_action(db, "create", "sponsor_id", cur.lastrowid, item["kind"] + ": " + item["name"], after={"program": parent["title"], "air_date": parent["air_date"], "placement": placement, "break": break_name, "kind": item["kind"], "name": item["name"], "scheduled_time": scheduled_time})
+            return jsonify({"ok": True, "id": cur.lastrowid}), 201
+    except (ValueError, TypeError) as exc: return api_error(str(exc) or "Revisa los datos del identificador.")
+
+
+@app.put("/api/sponsor-ids/<int:item_id>")
+def update_sponsor_id(item_id: int):
+    denied = require_api_role("admin")
+    if denied: return denied
+    data = request.get_json(silent=True) or {}
+    try:
+        catalog_id = int(data.get("catalog_id"))
+        scheduled_time = valid_time(data.get("scheduled_time", ""), "hora deseada")
+        with db_session() as db:
+            row = db.execute("SELECT * FROM sponsor_ids WHERE id = ?", (item_id,)).fetchone()
+            if not row: return api_error("No se encontró el identificador.", 404)
+            if row["actual_time"]: return api_error("No se puede modificar un identificador ya registrado.", 409)
+            item = db.execute("SELECT * FROM sponsor_id_catalog WHERE id = ? AND active = 1", (catalog_id,)).fetchone()
+            if not item or item["kind"] != row["kind"]: return api_error("Selecciona un elemento activo del catálogo del mismo tipo.")
+            before = {"catalog_id": row["catalog_id"], "name": row["name"], "scheduled_time": row["scheduled_time"]}
+            after = {"catalog_id": catalog_id, "name": item["name"], "scheduled_time": scheduled_time}
+            db.execute("UPDATE sponsor_ids SET catalog_id = ?, name = ?, description = ?, scheduled_time = ? WHERE id = ?", (catalog_id, item["name"], item["description"], scheduled_time, item_id))
+            if before != after: audit_action(db, "update", "sponsor_id", item_id, row["kind"] + ": " + item["name"], before=before, after=after)
+        return jsonify({"ok": True})
+    except (ValueError, TypeError) as exc: return api_error(str(exc) or "Revisa los datos del identificador.")
+
+
+@app.delete("/api/sponsor-ids/<int:item_id>")
+def delete_sponsor_id(item_id: int):
+    denied = require_api_role("admin")
+    if denied: return denied
+    with db_session() as db:
+        row = db.execute("SELECT * FROM sponsor_ids WHERE id = ?", (item_id,)).fetchone()
+        if not row: return api_error("No se encontró el identificador.", 404)
+        if row["actual_time"]: return api_error("No se puede eliminar un identificador ya registrado.", 409)
+        audit_action(db, "delete", "sponsor_id", item_id, row["kind"] + ": " + row["name"], before=dict(row))
+        db.execute("DELETE FROM sponsor_ids WHERE id = ?", (item_id,))
+    return jsonify({"ok": True})
+
+
 @app.post("/api/spots")
 def create_spot():
     denied = require_api_role("admin")
@@ -1374,13 +1528,13 @@ def record_event():
         target_id = int(data.get("target_id"))
     except (TypeError, ValueError) as exc:
         return api_error(str(exc) or "El registro seleccionado no es válido.")
-    if event_type not in {"program_start", "program_end", "break_start", "mention_start"}:
+    if event_type not in {"program_start", "program_end", "break_start", "mention_start", "sponsor_id_start"}:
         return api_error("Tipo de registro no válido.")
 
     now = timestamp_now()
-    column = {"program_start": "actual_start", "program_end": "actual_end", "break_start": "actual_start", "mention_start": "actual_time"}[event_type]
-    table = "mentions" if event_type == "mention_start" else ("breaks" if event_type == "break_start" else "programs")
-    label = {"program_start": "Entrada de programa", "program_end": "Fin de programa", "break_start": "Entrada de corte", "mention_start": "Entrada de mención"}[event_type]
+    column = {"program_start": "actual_start", "program_end": "actual_end", "break_start": "actual_start", "mention_start": "actual_time", "sponsor_id_start": "actual_time"}[event_type]
+    table = "sponsor_ids" if event_type == "sponsor_id_start" else ("mentions" if event_type == "mention_start" else ("breaks" if event_type == "break_start" else "programs"))
+    label = {"program_start": "Entrada de programa", "program_end": "Fin de programa", "break_start": "Entrada de corte", "mention_start": "Entrada de mención", "sponsor_id_start": "Registro PRESENTA/PRESENTÓ"}[event_type]
     try:
         with db_session() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -1388,7 +1542,7 @@ def record_event():
             if not row:
                 db.rollback()
                 return api_error("No se encontró el elemento seleccionado.", 404)
-            if event_type == "mention_start":
+            if event_type in {"mention_start", "sponsor_id_start"}:
                 parent_program = db.execute(
                     "SELECT actual_start, actual_end FROM programs WHERE id = ?", (row["program_id"],)
                 ).fetchone()
@@ -1410,10 +1564,14 @@ def record_event():
                     "SELECT COUNT(*) FROM mentions WHERE program_id = ? AND actual_time IS NULL",
                     (target_id,),
                 ).fetchone()[0]
-                if pending_breaks or pending_mentions:
+                pending_sponsor_ids = db.execute(
+                    "SELECT COUNT(*) FROM sponsor_ids WHERE program_id = ? AND actual_time IS NULL",
+                    (target_id,),
+                ).fetchone()[0]
+                if pending_breaks or pending_mentions or pending_sponsor_ids:
                     db.rollback()
                     return api_error(
-                        f"No puedes finalizar el programa: faltan {pending_breaks} corte(s) y {pending_mentions} mención(es) por registrar.",
+                        f"No puedes finalizar el programa: faltan {pending_breaks} corte(s), {pending_mentions} mención(es) y {pending_sponsor_ids} PRESENTA/PRESENTÓ por registrar.",
                         409,
                     )
             db.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (now, target_id))
@@ -1424,7 +1582,7 @@ def record_event():
             entity_label = row["title"] if table == "programs" else row["name"]
             before = {column: None}
             after = {column: now}
-            entity_type = "program" if table == "programs" else ("mention" if table == "mentions" else "break")
+            entity_type = "program" if table == "programs" else ("mention" if table == "mentions" else ("sponsor_id" if table == "sponsor_ids" else "break"))
             audit_action(db, "record", entity_type, target_id, entity_label,
                          before=before, after=after, actor=user)
             db.commit()
