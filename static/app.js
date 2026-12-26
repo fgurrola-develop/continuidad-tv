@@ -59,7 +59,7 @@ function getMention(id) {
 function getSponsorId(id) { return state.programs.flatMap(p => p.sponsor_ids || []).find(item => item.id === Number(id)); }
 function sponsorCard(item) {
   const selected = state.selectedSponsorId === item.id;
-  return '<div class="sponsor-id-card ' + (selected ? 'selected' : '') + '" ' + (IS_OPERATOR ? 'data-sponsor-card="' + item.id + '" tabindex="0" role="button"' : '') + '><div class="sponsor-id-main"><b class="sponsor-id-kind">' + escapeHtml(item.kind) + '</b><strong>' + escapeHtml(item.name) + '</strong><span class="mention-time">HORA DESEADA: ' + escapeHtml(item.scheduled_time) + '</span>' + (item.description ? '<p>' + escapeHtml(item.description) + '</p>' : '') + '<span class="' + (item.actual_time ? 'break-enter-time' : 'break-enter-pending') + '">' + (item.actual_time ? 'ENTER: ' + escapeHtml(timePartSeconds(item.actual_time)) : 'ENTER: PENDIENTE') + '</span></div><div class="mention-actions">' + (IS_ADMIN ? '<button class="mini-button" data-action="edit-sponsor-id" data-id="' + item.id + '">Editar</button><button class="text-action" data-action="delete-sponsor-id" data-id="' + item.id + '">Eliminar</button>' : (!item.actual_time ? '<button class="mini-button record" data-action="record-sponsor-id" data-id="' + item.id + '">Registrar ' + escapeHtml(item.kind) + ' · ENTER</button>' : '<span class="state-pill done">REGISTRADO</span>')) + '</div></div>';
+  return '<div class="sponsor-id-card ' + (selected ? 'selected' : '') + '" ' + (IS_OPERATOR ? 'data-sponsor-card="' + item.id + '" tabindex="0" role="button"' : '') + '><div class="sponsor-id-main"><b class="sponsor-id-kind">' + escapeHtml(item.kind) + '</b><strong>' + escapeHtml(item.name) + '</strong><span class="mention-time">HORA DESEADA: ' + escapeHtml(item.scheduled_time) + '</span>' + (item.description ? '<p>' + escapeHtml(item.description) + '</p>' : '') + '<span class="' + (item.actual_time ? 'break-enter-time' : 'break-enter-pending') + '">' + (item.actual_time ? 'ENTER: ' + escapeHtml(timePartSeconds(item.actual_time)) : 'ENTER: PENDIENTE') + '</span></div><div class="mention-actions">' + (IS_ADMIN ? '<button class="mini-button" data-action="edit-sponsor-id" data-id="' + item.id + '">Editar</button><button class="text-action" data-action="remove-sponsor-id" data-id="' + item.id + '">Eliminar</button>' : (!item.actual_time ? '<button class="mini-button record" data-action="record-sponsor-id" data-id="' + item.id + '">Registrar ' + escapeHtml(item.kind) + ' · ENTER</button>' : '<span class="state-pill done">REGISTRADO</span>')) + '</div></div>';
 }
 function render() {
   const programs = state.programs;
@@ -474,7 +474,7 @@ function auditActionLabel(action) {
 function auditEntityLabel(type) {
   const labels = {
     user: 'Usuario', program_catalog: 'Programa del catálogo', spot_catalog: 'Spot del catálogo',
-    program: 'Programa de la continuidad', break: 'Corte comercial', spot: 'Spot del corte', mention: 'Mención de continuidad', mention_catalog: 'Mención del catálogo', session: 'Sesión'
+    program: 'Programa de la continuidad', break: 'Corte comercial', spot: 'Spot del corte', mention: 'Mención de continuidad', mention_catalog: 'Mención del catálogo', sponsor_id: 'PRESENTA / PRESENTÓ', sponsor_id_catalog: 'Catálogo PRESENTA / PRESENTÓ', session: 'Sesión'
   };
   return labels[type] || type;
 }
@@ -997,7 +997,7 @@ if (IS_ADMIN) {
       if (!available.length) { toast('Primero agrega ' + kind + ' al catálogo.', 'error'); return; } openDialog('sponsorIdDialog'); return;
     }
     if (action === 'edit-sponsor-id') { const item = getSponsorId(id); if (!item) return; const form = $('#sponsorIdForm'); fillForm(form, { item_id: item.id, program_id: item.program_id, placement: item.placement, break_id: item.break_id || '', catalog_id: item.catalog_id, scheduled_time: item.scheduled_time }); const choices = (state.catalogs.sponsor_ids || []).filter(x => x.kind === item.kind); $('#sponsorIdSelect').innerHTML = choices.map(x => '<option value="' + x.id + '">' + escapeHtml(x.name) + '</option>').join(''); $('#sponsorIdSelect').value = String(item.catalog_id); $('#sponsorIdDialogTitle').textContent = 'Editar ' + item.kind; openDialog('sponsorIdDialog'); return; }
-    if (action === 'delete-sponsor-id' && confirm('¿Eliminar este PRESENTA/PRESENTÓ de la continuidad?')) { try { await api('/api/sponsor-ids/' + id, { method: 'DELETE' }); await loadDay(true); toast('Identificador eliminado.'); } catch (error) { toast(error.message, 'error'); } }
+    if (action === 'remove-sponsor-id' && confirm('¿Eliminar este PRESENTA/PRESENTÓ de la continuidad?')) { try { await api('/api/sponsor-ids/' + id, { method: 'DELETE' }); await loadDay(true); toast('Identificador eliminado.'); } catch (error) { toast(error.message, 'error'); } }
   });
 
   $('#programBreakCount').addEventListener('input', event => {
