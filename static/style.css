@@ -429,3 +429,15 @@ body, .app-shell, .main-content {
 
 /* V3.20: distintivo de tipo de programa en la continuidad */
 .program-type { display: inline-flex; align-items: center; padding: 4px 8px; border-radius: 5px; background: #e7edf8; color: #294a78; font-size: 11px; font-weight: 800; letter-spacing: .02em; }
+
+
+/* V3.21: identificadores PRESENTA / PRESENTÓ */
+.sponsor-id-catalog-panel { grid-column: 1 / -1; }
+.sponsor-id-card { display:flex; align-items:center; justify-content:space-between; gap:14px; margin:8px 0; padding:12px 14px; border:1px solid #cbdcf4; border-left:5px solid #3478e5; border-radius:8px; background:#f0f6ff; color:#26384f; }
+.sponsor-id-card.selected { outline:3px solid rgba(52,120,229,.24); border-color:#3478e5; background:#e4efff; }
+.sponsor-id-main { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.sponsor-id-main strong { font-size:14px; }
+.sponsor-id-main p { margin:2px 0; color:#65758b; font-size:12px; }
+.sponsor-id-kind { align-self:flex-start; padding:4px 8px; border-radius:5px; background:#dce9ff; color:#24599d; font-size:10px; font-weight:900; letter-spacing:.04em; }
+.sponsor-id-card .mention-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+@media(max-width:650px) { .sponsor-id-card { align-items:flex-start; flex-direction:column; } }
